@@ -1,0 +1,17 @@
+# instance-a.yml — 实例 A 完整 config（start-a.cmd 专用，单 patch 文件零歧义）
+# 数据根独立 = A/B 全部账本隔离（验收 a「账本三方对齐」的双实例前提）。
+# 注：同 id insert 的多 patch 合并语义未查证——双实例走整块独立 config，
+# 不依赖 patch 间合并。
+# ⚠️ dataDir/workspaceRoot 下方为**本机关门验收专用绝对路径**——其他机器必须
+#    改成本机真实路径（或删掉这两行回落缺省 ~/.dsh 语义）再启动。
+- insert:
+    - id: edge-collab
+      name: '@local/dsh-edge-collab'
+      config:
+        selfName: 'A'
+        displayName: 'Atlas-A'
+        approvalGate: 'on'
+        peer:
+          name: 'Atlas-B'
+        dataDir: 'C:/Users/20664/.dsh-edge-a'
+        workspaceRoot: 'C:/Users/20664/.dsh-edge-a/a2a-workspace'

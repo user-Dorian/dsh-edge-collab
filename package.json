@@ -1,0 +1,31 @@
+{
+  "name": "@local/dsh-edge-collab",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Edge-side agent collaboration for DeepSeek Harness (specs/002-2 Rev.2.6): a standalone package owning the edge product surface — Atlas mailbox channel + approval gate + UI (contact tree / center timeline / workbench). The legacy a2a-dsh-collab-host / a2a-dsh-collab packages remain untouched and keep owning the sandbox-to-sandbox scenario.",
+  "type": "module",
+  "main": "./lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./typert": "./lib/typert.host.js",
+    "./package.json": "./package.json"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://gitee.com/user_dorian/sandbox-plugins.git"
+  },
+  "license": "MIT"
+}

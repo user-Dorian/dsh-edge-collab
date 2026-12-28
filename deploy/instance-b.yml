@@ -1,0 +1,15 @@
+# instance-b.yml — 实例 B 完整 config（start-b.cmd 专用，单 patch 文件零歧义）
+# 数据根独立 = A/B 全部账本隔离；displayName 区分两侧（发现列表/时间线方向行）。
+# ⚠️ dataDir/workspaceRoot 下方为**本机关门验收专用绝对路径**——其他机器必须
+#    改成本机真实路径（或删掉这两行回落缺省 ~/.dsh 语义）再启动。
+- insert:
+    - id: edge-collab
+      name: '@local/dsh-edge-collab'
+      config:
+        selfName: 'B'
+        displayName: 'Atlas-B'
+        approvalGate: 'on'
+        peer:
+          name: 'Atlas-A'
+        dataDir: 'C:/Users/20664/.dsh-edge-b'
+        workspaceRoot: 'C:/Users/20664/.dsh-edge-b/a2a-workspace'
