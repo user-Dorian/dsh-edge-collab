@@ -8,28 +8,42 @@
 - 两台都装 dsh web profile（`dsh --profile web` 可启动）。
 - 第二台设备已装 node ≥ 20（dsh 自带则免）。
 
-## 2. 安装
+## 2. 安装（dsh 原生 bundle，安装即生效）
+
+插件已带 `dsh.bundle` 声明（cordis.patch.yml），走 dsh 原生安装通道，**普通启动免任何旗标**：
 
 ```bash
 # 第二台设备上
 git clone <本插件仓库地址> dsh-edge-collab
-cd dsh-edge-collab/plugins/agents/dsh-edge-collab
-# 投放到该设备的 dsh profile 插件目录
-mkdir -p ~/.dsh/profiles/node_modules/@local
-cp -r . ~/.dsh/profiles/node_modules/@local/dsh-edge-collab
+# 装进 profile（必须 name@file: 形式，纯路径会被当包名拒掉）
+dsh plugin --profile web add "@local/dsh-edge-collab@file:$PWD/dsh-edge-collab/plugins/agents/dsh-edge-collab"
 ```
 
-首台设备的 patch 不用改；第二台按下面第 3 节起实例。
+装完可自查：profile 的 package.json `dsh.profile.bundles` 应自动追加 `@local/dsh-edge-collab`（实测 plugtest2 验证：add 会自动追加；若你的 dsh 版本没追加，手工把包名补进 bundles 列表即可）；`dsh --profile web --dump-config` 应含 `id: edge-collab` 行。
 
-## 3. 启动（单实例）
-
-用 `deploy/patch-fragment.yml` 起实例（改 `selfName`/`displayName` 为本机名字）：
+## 3. 启动（单实例，免旗标）
 
 ```bash
-dsh --profile web --patch deploy/patch-fragment.yml --host 127.0.0.1 --port 18971 --no-open
+dsh --profile web --host 127.0.0.1 --port 18971 --no-open
 ```
 
-浏览器打开启动日志里的 `dsh web: http://127.0.0.1:18971/?token=…`。
+浏览器打开启动日志里的 `dsh web: http://127.0.0.1:18971/?token=…`。启动日志应出现 `[a2a-edge-collab]` / `[a2a-discovery]` / `[a2a-edge]` 行（= 插件已生效）。
+
+**displayName 个体化（推荐每台不同）**：编辑该 profile 的用户层 `~/.dsh/profiles/web/cordis.patch.yml`（没有就新建），按同 id 覆盖一行（patch 语义 = 整行 config 替换，键要写全需要的）：
+
+```yaml
+- insert:
+    - id: edge-collab
+      name: '@local/dsh-edge-collab'
+      config:
+        selfName: 'B'
+        displayName: 'Atlas-B'
+        approvalGate: 'on'
+        peer:
+          name: '小北'
+```
+
+双实例 / 临时覆盖场景仍可用 `--patch deploy/patch-fragment.yml` 临时层（内容同源）。
 
 ## 4. 防火墙放行（发现不通时先查这里）
 
@@ -50,7 +64,7 @@ netsh advfirewall firewall add rule name="node.exe LAN collab (UDP in)" dir=in a
 netsh advfirewall firewall add rule name="node.exe LAN collab (TCP in)" dir=in action=allow program="C:\users\<you>\apps\nodejs\node.exe" protocol=tcp remoteip=localsubnet
 ```
 
-自查顺序：档位 → 规则 → 双端 `deploy/patch-fragment.yml` 的 `announceGroup/announcePort` 是否一致 → 双端是否钉到同一物理网卡（启动日志 `[a2a-discovery] binding LAN interface …` 可见；**「互相看不见」的头号线索就是这两行日志选了不同网卡**，findings §Q3）。
+自查顺序：档位 → 规则 → 双端 `announceGroup/announcePort` 是否一致（缺省一致；覆盖键清单见 `deploy/patch-fragment.yml` 注释）→ 双端是否钉到同一物理网卡（启动日志 `[a2a-discovery] binding LAN interface …` 可见；**「互相看不见」的头号线索就是这两行日志选了不同网卡**，findings §Q3）。
 
 ## 5. 配对与协作
 
@@ -61,7 +75,7 @@ netsh advfirewall firewall add rule name="node.exe LAN collab (TCP in)" dir=in a
 
 ## 6. approvalGate 开关（审批闸旁路）
 
-端侧部署缺省 `approvalGate: 'on'`（外部请求一律审批）。若某台设备的部署形态确定要走**自动应答**（无人类在侧盯待办），在它的 patch config 里加一行：
+端侧部署缺省 `approvalGate: 'on'`（外部请求一律审批）。若某台设备的部署形态确定要走**自动应答**（无人类在侧盯待办），在该设备用户层 cordis.patch.yml（或 --patch 覆盖层）的 `edge-collab` 行 config 里加一行：
 
 ```yaml
         approvalGate: 'off'

@@ -1,0 +1,25 @@
+# dsh-edge-collab bundle patch（dsh.bundle 声明指向本文件）——安装即生效：
+# `dsh plugin --profile <name> add "@local/dsh-edge-collab@file:<repo>/plugins/agents/dsh-edge-collab"`
+# 之后普通 `dsh --profile <name>` 启动（免任何 --patch 旗标）即加载本层。
+# 行 id = edge-collab；用户层 <profile>/cordis.patch.yml 可按同 id 覆盖任一键
+# （patch 语义 = 整行 config 替换，last-write-wins；displayName 个体化示例见
+# deploy/bootstrap-remote.md §安装）。
+#
+# 双实例 / 显式覆盖场景仍走 deploy/patch-fragment.yml（--patch 临时层，内容同源）。
+- insert:
+    - id: edge-collab
+      name: '@local/dsh-edge-collab'
+      config:
+        selfName: 'A'
+        # 我方侧显示名（D4/R10）：Atlas 首行、Atlas 专属会话标题、时间线方向行、
+        # 发现广播 displayName、AgentCard.name 统一消费。个体化 → 用户层覆盖。
+        displayName: 'Atlas'
+        # 场景保持开关（spec 选型 5）：on = 外部请求一律审批（端侧默认）；
+        # off = 闸旁路，peer 信件回到既有自动应答。
+        approvalGate: 'on'
+        peer:
+          name: '小北'
+        # 缺省即正确：dataDir 缺省 ~/.dsh；workspaceRoot 缺省 <dataDir>/a2a-workspace
+        # （Q5 结案 2026-12-28）；pairPort 0 = OS 分配（同机双实例天然不冲突）；
+        # 组播 224.100.10.10:50311 TTL 1；edgeServices 缺省 true。
+        # 全部可覆盖键（含 P3 发现/数据面/能力声明细目）见 deploy/patch-fragment.yml 注释。
