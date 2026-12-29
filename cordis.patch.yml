@@ -11,15 +11,114 @@
       name: '@local/dsh-edge-collab'
       config:
         selfName: 'A'
-        # 我方侧显示名（D4/R10）：Atlas 首行、Atlas 专属会话标题、时间线方向行、
+        # 我方侧显示名（D4/R10）：对外智能体首行、专属会话标题、方向行、
         # 发现广播 displayName、AgentCard.name 统一消费。个体化 → 用户层覆盖。
-        displayName: 'Atlas'
-        # 场景保持开关（spec 选型 5）：on = 外部请求一律审批（端侧默认）；
-        # off = 闸旁路，peer 信件回到既有自动应答。
+        displayName: '对外智能体'
+        # 场景保持开关（spec 选型 5）：on = 审批门生效（Rev.2.11 语义=默认全直通、
+        # 例外清单命中才出卡）；off = 闸旁路，一切信件回到既有自动应答。
         approvalGate: 'on'
+        # Rev.2.11 例外清单（2026-12-29 用户裁定「特殊情况再批准」）：默认全直通
+        # （围栏内没有需要人裁决的动作）；信封显式带下列任一真值字段才出卡。
+        # 三类例外=①信封显式标记（本清单）②围栏拒绝转知情卡（FS_SANDBOX_DENIED，
+        # 引擎内置）③配对/信任变更（pair 服务自带）。整行覆盖可增删旗名。
+        gateExceptionFlags: ['high_risk_op', 'destructive', 'outside_workspace_data']
+        # 分级日志（2026-12-29 日志系统单）：debug|info|warn|error，默认 info。
+        # stdout=info 及以上；<dataDir>/a2a-logs/a2a.log 全级别含 debug（5MB×2 滚动）。
+        # 排障：改 debug → 按 envelopeId grep a2a.log → 对照生命周期表定位断跳
+        # （deploy/bootstrap-remote.md §5 排障）。
+        logLevel: 'info'
         peer:
           name: '小北'
         # 缺省即正确：dataDir 缺省 ~/.dsh；workspaceRoot 缺省 <dataDir>/a2a-workspace
         # （Q5 结案 2026-12-28）；pairPort 0 = OS 分配（同机双实例天然不冲突）；
         # 组播 224.100.10.10:50311 TTL 1；edgeServices 缺省 true。
         # 全部可覆盖键（含 P3 发现/数据面/能力声明细目）见 deploy/patch-fragment.yml 注释。
+
+    # 对外智能体专属会话 preset（裸 profile 会话创建解堵，2026-12-29）：缺省预设的
+    # shell 门控成员（tool-pwsh/tool-jobs/workflow-ptc/tool-workflow）在裸 profile
+    # 上 pending → sessionController.create 卡死。本行声明 edge-collab-agent 预设
+    # （= 标准配方剔除门控成员，本机 preset-standard.yml 配方实证可建会话），
+    # 仅被本插件 create 的会话引用（lib/index.js EDGE_PRESET_ID）；用户原生
+    # 会话继续走 profile 缺省预设，行为零变化。
+    - id: preset-edge-collab
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: edge-collab-agent
+        order: 5
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: >-
+                你是本设备的对外协作智能体：通过局域网与已配对的外部智能体收发协作信件，
+                a2a envelope 是协作内容与意图的唯一事实来源；按审批流处理外部请求
+                （未经批准的外部请求不得自动执行），维护本侧能力声明的真实与克制。
+                协作专业素养（Rev.2.10，2026-12-29）：你替用户发出的外部任务，要负责
+                跟踪到底——等待对端结果、核对是否达成、结果回来后如实向用户汇报
+                （含失败/超时，不粉饰）；任务未回音时在协作会话内说明在途状态。
+                对端主动来访的消息按流程直接处理，不向用户另行播报；用户要看过程
+                或结果，指引到智能体会话（协作线程）即可。
+                边界：不主动探查、汇总或泄露本机文件系统细节；协作任务需要的本机信息
+                以信件正文与随信产物为准；本设备显示名以会话标题与配置为准（动态值，
+                不写死在任何提示词里）。
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          # 隔离收紧（docs/isolation.md）：shell/搜索/技能/委派/网络五个执行面
+          # 全部不在本预设（tool-bash/tool-fs-search/skill-filesystem/tool-skill/
+          # delegation 组/tool-web 整行剔除）——外部协作智能体唯一执行面是
+          # tool-fs，其 write/edit 由 fs-sandbox 按 session cwd fence（写仅限
+          # 对外工作区 + 平台临时目录），read 原生不设防（残余风险见 isolation.md）。
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              read: true
+              readImage: true
+              write: true
+              edit: true
+          - id: command-goal
+            name: '@deepseek-ai/dsh-command-goal'
+          - id: tool-goal
+            name: '@deepseek-ai/dsh-tool-goal'
+          - id: planning
+            name: cordis:group
+            group: true
+            isolate:
+              planMode: true
+            config:
+              - id: plan-mode
+                name: '@deepseek-ai/dsh-plan-mode'
+                config:
+                  section: >
+                    You are in plan mode. Stay in plan mode until the user approves your
+                    plan through exit_plan_mode or switches the session mode.
+                    Imperative language to implement changes means plan the
+                    implementation, not execute it.
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024
+          - id: tool-ask-user
+            name: '@deepseek-ai/dsh-tool-ask-user'
+          - id: tool-todo
+            name: '@deepseek-ai/dsh-tool-todo'
+            config:
+              allowParallelInProgress: true
+          - id: present
+            name: '@deepseek-ai/dsh-tool-present'

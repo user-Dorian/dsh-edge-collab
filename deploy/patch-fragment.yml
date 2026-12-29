@@ -1,7 +1,7 @@
 # dsh-edge-collab patch fragment (P3 LAN 发现/配对/数据面) — merge into your instance patch yml.
 # The edge package is standalone (Rev.2.5l 终裁): local data dir ~/.dsh/a2a-data/ +
 # local ledgers (a2a-contacts.json / a2a-threads.json schemaVer:2 / a2a-state.json /
-# a2a-device-keys.json / a2a-pairing.json / a2a-approvals.json). It owns the Atlas 专属
+# a2a-device-keys.json / a2a-pairing.json / a2a-approvals.json). It owns the 对外智能体专属
 # 会话 (Rev.2.5n), the approval gate (approvalGate on|off, 选型 5 场景保持开关), the
 # edge UI, and — since P3 — the LAN discovery / pairing / dataplane services
 # (specs/002-2 选型 1/2/9/10; contracts-p3).
@@ -16,20 +16,27 @@
       name: '@local/dsh-edge-collab'
       config:
         selfName: 'A'
-        # 我方侧显示名（D4/R10）：Atlas 首行、Atlas 专属会话标题、时间线方向行、
+        # 我方侧显示名（D4/R10）：对外智能体首行、专属会话标题、方向行、
         # 发现广播 displayName、AgentCard.name 统一消费。
-        displayName: 'Atlas'
-        # 场景保持开关（spec 选型 5）：on = 外部请求一律审批（端侧默认）；
-        # off = 闸旁路，peer 信件回到既有自动应答。
+        displayName: '对外智能体'
+        # 场景保持开关（spec 选型 5）：on = 审批门生效（Rev.2.11 语义=默认全直通、
+        # 例外清单命中才出卡）；off = 闸旁路，一切信件回到既有自动应答。
         approvalGate: 'on'
+        # Rev.2.11 例外清单：默认全直通（围栏内没有需要人裁决的动作）；信封显式
+        # 带下列任一真值字段才出卡。三类例外=①本清单 ②围栏拒绝转知情卡（内置）
+        # ③配对/信任变更（pair 服务自带）。整行覆盖可增删旗名。
+        gateExceptionFlags: ['high_risk_op', 'destructive', 'outside_workspace_data']
+        # 分级日志：debug|info|warn|error，默认 info（debug 只落 a2a-logs/a2a.log 文件，
+        # stdout 恒 info+）。排障流程见 deploy/bootstrap-remote.md §5。
+        logLevel: 'info'
         peer:
           name: '小北'
         # ── P3 数据根（双实例隔离开关）───────────────────────────────────────
         # 缺省 = ~/.dsh。双实例时各自注入不同绝对路径（start-a/start-b 已做）。
         # dataDir: 'C:/Users/me/.dsh-edge-a'
-        # ── P3 Atlas 对外工作区（Q5 结案 2026-12-28：缺省 <dataDir>/a2a-workspace，
+        # ── P3 对外工作区（Q5 结案 2026-12-28：缺省 <dataDir>/a2a-workspace，
         # 幂等 ensure 随插件启用创建；要放别处就覆盖这一键）──────────────────
-        # workspaceRoot: 'D:/atlas-workspace'
+        # workspaceRoot: 'D:/edge-workspace'
         # ── P3 发现（选型 1 + findings §Q3 定值）────────────────────────────
         # 组播组 224.100.10.10（RFC 5771 瞬态空间，findings 论证）、端口 50311
         # （实测可用）、TTL 1（链路本地，路由器不得转发）；周期+抖动防发现风暴。
@@ -53,3 +60,89 @@
         #     tags: [collab, inbox]
         # ── 单机纯账本模式（不占端口与组播；单测/隔离部署用）─────────────────
         # edgeServices: false
+
+    # 对外智能体专属会话 preset（与包根 cordis.patch.yml 同源；裸 profile 解堵）——
+    # 引用 id edge-collab-agent（lib/index.js EDGE_PRESET_ID）；仅被本插件
+    # create 的会话引用，用户原生会话走 profile 缺省预设零变化。
+    - id: preset-edge-collab
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: edge-collab-agent
+        order: 5
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: >-
+                你是本设备的对外协作智能体：通过局域网与已配对的外部智能体收发协作信件，
+                a2a envelope 是协作内容与意图的唯一事实来源；按审批流处理外部请求
+                （未经批准的外部请求不得自动执行），维护本侧能力声明的真实与克制。
+                协作专业素养（Rev.2.10，2026-12-29）：你替用户发出的外部任务，要负责
+                跟踪到底——等待对端结果、核对是否达成、结果回来后如实向用户汇报
+                （含失败/超时，不粉饰）；任务未回音时在协作会话内说明在途状态。
+                对端主动来访的消息按流程直接处理，不向用户另行播报；用户要看过程
+                或结果，指引到智能体会话（协作线程）即可。
+                边界：不主动探查、汇总或泄露本机文件系统细节；协作任务需要的本机信息
+                以信件正文与随信产物为准；本设备显示名以会话标题与配置为准（动态值，
+                不写死在任何提示词里）。
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          # 隔离收紧（docs/isolation.md）：shell/搜索/技能/委派/网络五个执行面
+          # 全部不在本预设（tool-bash/tool-fs-search/skill-filesystem/tool-skill/
+          # delegation 组/tool-web 整行剔除）——外部协作智能体唯一执行面是
+          # tool-fs，其 write/edit 由 fs-sandbox 按 session cwd fence（写仅限
+          # 对外工作区 + 平台临时目录），read 原生不设防（残余风险见 isolation.md）。
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              read: true
+              readImage: true
+              write: true
+              edit: true
+          - id: command-goal
+            name: '@deepseek-ai/dsh-command-goal'
+          - id: tool-goal
+            name: '@deepseek-ai/dsh-tool-goal'
+          - id: planning
+            name: cordis:group
+            group: true
+            isolate:
+              planMode: true
+            config:
+              - id: plan-mode
+                name: '@deepseek-ai/dsh-plan-mode'
+                config:
+                  section: >
+                    You are in plan mode. Stay in plan mode until the user approves your
+                    plan through exit_plan_mode or switches the session mode.
+                    Imperative language to implement changes means plan the
+                    implementation, not execute it.
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024
+          - id: tool-ask-user
+            name: '@deepseek-ai/dsh-tool-ask-user'
+          - id: tool-todo
+            name: '@deepseek-ai/dsh-tool-todo'
+            config:
+              allowParallelInProgress: true
+          - id: present
+            name: '@deepseek-ai/dsh-tool-present'

@@ -407,3 +407,27 @@ test('E1: 双栈全链路——发现→pair_request→审批卡→批准→双�
     assert.equal(peerRow.paired, true)
   } finally { sa.edge.stop(); sb.edge.stop() }
 })
+
+test('联系人 displayName 跟随——peer-seen 公告名字变化仅更新显示名（TOFU/设备身份不动）', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'a2a-dn-'))
+  mkdirSync(join(home, '.dsh'), { recursive: true })
+  const book = { 'dev-peer-111111': { deviceId: 'dev-peer-111111', displayName: 'Atlas-B', updatedAt: '2026-12-29T00:00:00.000Z' } }
+  const seeded = []
+  const svc = createEdgeServices({ dataDir: join(home, '.dsh'), selfName: 'A' }, {
+    home: () => home,
+    selfDeviceId: () => 'dev-aaaaaaaaaaaaaaaa',
+    displayName: () => '对外智能体-A',
+    seedContact: (id, dn) => { seeded.push([id, dn]); if (book[id]) book[id].displayName = dn },
+    contactsBook: () => book,
+  })
+  try {
+    svc.bus.emit('peer-seen', { payload: { deviceId: 'dev-peer-111111', displayName: '对外智能体-B' } })
+    assert.deepEqual(seeded, [['dev-peer-111111', '对外智能体-B']], '名字变化 → 仅显示名跟随更新')
+    svc.bus.emit('peer-seen', { payload: { deviceId: 'dev-peer-111111', displayName: '对外智能体-B' } })
+    assert.equal(seeded.length, 1, '同名公告不再写簿')
+    svc.bus.emit('peer-seen', { payload: { deviceId: 'dev-unknown-222222', displayName: '陌生人' } })
+    assert.equal(seeded.length, 1, '簿外设备不种条目（跟随只改已有联系人，不扩簿）')
+    svc.bus.emit('peer-seen', { payload: { deviceId: 'dev-peer-111111', displayName: '' } })
+    assert.equal(seeded.length, 1, '空 displayName 忽略')
+  } finally { svc.stop() }
+})

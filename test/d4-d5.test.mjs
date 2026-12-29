@@ -49,11 +49,11 @@ function envOf(over = {}) {
 
 // ── D4 ───────────────────────────────────────────────────────────────────────
 
-test('D4: uiConfig 读 config.displayName；缺省 Atlas；trim + 20 字符截断', async () => {
+test('D4: uiConfig 读 config.displayName；缺省 对外智能体；trim + 20 字符截断', async () => {
   const svc = new A2AContactsService({ inject: () => {} }, { displayName: '北岸工作站' }, null)
   assert.deepEqual(await svc.uiConfig(), { displayName: '北岸工作站' })
   const def = new A2AContactsService({ inject: () => {} }, {}, null)
-  assert.deepEqual(await def.uiConfig(), { displayName: 'Atlas' }, '缺省 Atlas（旧配置无此 key）')
+  assert.deepEqual(await def.uiConfig(), { displayName: '对外智能体' }, '缺省 对外智能体（旧配置无此 key）')
   const spaced = new A2AContactsService({ inject: () => {} }, { displayName: '  洋红色信使  ' }, null)
   assert.deepEqual(await spaced.uiConfig(), { displayName: '洋红色信使' }, 'trim 生效')
   const long = new A2AContactsService({ inject: () => {} }, { displayName: '一二三四五六七八九十一二三四五六七八九十一二三四五' }, null)
@@ -66,12 +66,12 @@ test('D5: UI 决策集含 revoked；approved → revoked 合法；撤销后再�
   makeHome()
   assert.ok(APPROVAL_UI_DECISIONS.includes('revoked'), '决策集加 revoke（RPC 校验面同步放宽）')
   const eng = createApprovalEngine({})
-  const { approvalId } = eng.evaluateInboundEnvelope(envOf(), { threadInitiator: 'peer' })
+  const { approvalId } = eng.evaluateInboundEnvelope(envOf({ high_risk_op: true }), { threadInitiator: 'peer' })
   assert.equal(eng.decide(approvalId, 'approved', { via: 'test' }).ok, true)
   const rv = eng.decide(approvalId, 'revoked', { via: 'test' })
   assert.equal(rv.ok, true, 'approved → revoked 既有合法迁移，UI 现在可达')
   assert.equal(rv.record.status, 'revoked')
-  const v = eng.evaluateInboundEnvelope(envOf(), { threadInitiator: 'peer' })
+  const v = eng.evaluateInboundEnvelope(envOf({ high_risk_op: true }), { threadInitiator: 'peer' })
   assert.equal(v.action, 'drop', '撤销过的请求不再进自动车道')
   const led = JSON.parse(readFileSync(ledgerPath(), 'utf8'))
   assert.equal(led.approvals[approvalId].status, 'revoked')
@@ -80,7 +80,7 @@ test('D5: UI 决策集含 revoked；approved → revoked 合法；撤销后再�
 test('D5: pending → revoked 非法（撤销只对已批准卡有意义）', () => {
   makeHome()
   const eng = createApprovalEngine({})
-  const { approvalId } = eng.evaluateInboundEnvelope(envOf(), { threadInitiator: 'peer' })
+  const { approvalId } = eng.evaluateInboundEnvelope(envOf({ high_risk_op: true }), { threadInitiator: 'peer' })
   const r = eng.decide(approvalId, 'revoked', { via: 'test' })
   assert.equal(r.ok, false)
   assert.match(r.reason, /cannot move/)

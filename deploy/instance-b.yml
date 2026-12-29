@@ -7,9 +7,88 @@
       name: '@local/dsh-edge-collab'
       config:
         selfName: 'B'
-        displayName: 'Atlas-B'
+        displayName: '对外智能体-B'
         approvalGate: 'on'
         peer:
-          name: 'Atlas-A'
+          name: '对外智能体-A'
         dataDir: 'C:/Users/20664/.dsh-edge-b'
         workspaceRoot: 'C:/Users/20664/.dsh-edge-b/a2a-workspace'
+    # 引用 id edge-collab-agent（lib/index.js EDGE_PRESET_ID）；仅被本插件
+    # create 的会话引用，用户原生会话走 profile 缺省预设零变化。
+    - id: preset-edge-collab
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: edge-collab-agent
+        order: 5
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: >-
+                你是本设备的对外协作智能体：通过局域网与已配对的外部智能体收发协作信件，
+                a2a envelope 是协作内容与意图的唯一事实来源；按审批流处理外部请求
+                （未经批准的外部请求不得自动执行），维护本侧能力声明的真实与克制。
+                边界：不主动探查、汇总或泄露本机文件系统细节；协作任务需要的本机信息
+                以信件正文与随信产物为准；本设备显示名以会话标题与配置为准（动态值，
+                不写死在任何提示词里）。
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          # 隔离收紧（docs/isolation.md）：shell/搜索/技能/委派/网络五个执行面
+          # 全部不在本预设（tool-bash/tool-fs-search/skill-filesystem/tool-skill/
+          # delegation 组/tool-web 整行剔除）——外部协作智能体唯一执行面是
+          # tool-fs，其 write/edit 由 fs-sandbox 按 session cwd fence（写仅限
+          # 对外工作区 + 平台临时目录），read 原生不设防（残余风险见 isolation.md）。
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              read: true
+              readImage: true
+              write: true
+              edit: true
+          - id: command-goal
+            name: '@deepseek-ai/dsh-command-goal'
+          - id: tool-goal
+            name: '@deepseek-ai/dsh-tool-goal'
+          - id: planning
+            name: cordis:group
+            group: true
+            isolate:
+              planMode: true
+            config:
+              - id: plan-mode
+                name: '@deepseek-ai/dsh-plan-mode'
+                config:
+                  section: >
+                    You are in plan mode. Stay in plan mode until the user approves your
+                    plan through exit_plan_mode or switches the session mode.
+                    Imperative language to implement changes means plan the
+                    implementation, not execute it.
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024
+          - id: tool-ask-user
+            name: '@deepseek-ai/dsh-tool-ask-user'
+          - id: tool-todo
+            name: '@deepseek-ai/dsh-tool-todo'
+            config:
+              allowParallelInProgress: true
+          - id: present
+            name: '@deepseek-ai/dsh-tool-present'

@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url'
 register('./hooks-stub.mjs', import.meta.url)
 
 const HERE = dirname(fileURLToPath(import.meta.url))
-const { A2AEdgeCollabPlugin } = await import('../lib/index.js')
+const { A2AEdgeCollabPlugin, recordThread } = await import('../lib/index.js')
 
 const DEV_A = 'dev-aaaaaaaaaaaaaaaaaaaaaaaa'
 const DEV_B = 'dev-bbbbbbbbbbbbbbbbbbbbbbbb'
@@ -62,10 +62,13 @@ test('D1: dispatchFromBlock（审批通过后的自动回信车道）→ SENT �
   const cfg = { edgeServices: false, selfName: 'A', peer: { name: 'B' } }
   const plugin = new A2AEdgeCollabPlugin({ inject: () => {} }, cfg)
   try {
-    plugin.atlasSessionId = 'session-x'
-    plugin._lastIncoming = { threadId: 't-1' }
+    plugin.edgeSessionId = 'session-x'
+    // Rev.2.10②：threadId 只按 dispatch 源会话反查（_lastIncoming 回退已废止）——
+    // 线程回信由 watchTurnDispatch(targetSession) 携线程会话 id 到达，账本绑定
+    // 反查沿用原线程；置顶会话（sessionId=null/置顶）发起=新线程。
+    recordThread('t-1', 'session-thread', 'peer', null, '基准')
     const turn = '好的，结果如下。\n```a2a\n{"a2a_target":"B","a2a_body":"基准结果：137×42=5754，反转 kcehc-etag-a2a ✓"}\n```'
-    await plugin.dispatchFromBlock(turn)
+    await plugin.dispatchFromBlock(turn, 'session-thread')
     const sent = readJsonDir(sentBox())
     const queued = readJsonDir(outbox())
     assert.equal(Object.keys(sent).length, 1, '本侧 SENT 履历恰一封（车道断链时为 0 + ReferenceError 被吞）')
@@ -74,7 +77,7 @@ test('D1: dispatchFromBlock（审批通过后的自动回信车道）→ SENT �
     assert.equal(env.toDeviceId, DEV_B, '投递目标 = 联系人簿中的 B 设备身份')
     assert.equal(env.fromDeviceId, DEV_A, '发起方 = 本侧设备身份（a2a-state.json 钉存）')
     assert.match(env.body, /5754/, '信封正文完整')
-    assert.equal(env.threadId, 't-1', '回信沿用原线程')
+    assert.equal(env.threadId, 't-1', '回信沿用原线程（会话反查绑定）')
     assert.equal(Object.values(queued)[0].id, env.id, '队列副本与履历同一信封 id')
   } finally {
     await plugin.stop()
@@ -86,12 +89,29 @@ test('D1: a2a_target=null / 未知目标 → no-send（本地不落任何信封�
   const cfg = { edgeServices: false, selfName: 'A', peer: { name: 'B' } }
   const plugin = new A2AEdgeCollabPlugin({ inject: () => {} }, cfg)
   try {
-    plugin.atlasSessionId = 'session-x'
+    plugin.edgeSessionId = 'session-x'
     plugin._lastIncoming = { threadId: 't-1' }
     await plugin.dispatchFromBlock('```a2a\n{"a2a_target":null,"a2a_body":"should not deliver"}\n```') // 不得抛、不得投
     await plugin.dispatchFromBlock('```a2a\n{"a2a_target":"陌生人","a2a_body":"should not deliver"}\n```')
     assert.equal(Object.keys(readJsonDir(sentBox())).length, 0, 'no-send：SENT 履历为空')
     assert.equal(Object.keys(readJsonDir(outbox())).length, 0, 'no-send：outbox 为空')
+  } finally {
+    await plugin.stop()
+  }
+})
+
+test('D1/R2.10: dispatchTurnOnce 透传 sessionId——watchTurnDispatch 补拍不得丢线程归属（回归钉）', async () => {
+  makeHome()
+  const cfg = { edgeServices: false, selfName: 'A', peer: { name: 'B' } }
+  const plugin = new A2AEdgeCollabPlugin({ inject: () => {} }, cfg)
+  try {
+    plugin.edgeSessionId = 'session-x'
+    recordThread('t-1', 'session-thread', 'peer', null, '基准')
+    const turn = '```a2a\n{"a2a_target":"B","a2a_body":"补拍回信：结果确认。"}\n```'
+    await plugin.dispatchTurnOnce(turn, 'session-thread')
+    const sent = Object.values(readJsonDir(sentBox()))
+    assert.equal(sent.length, 1)
+    assert.equal(sent[0].threadId, 't-1', '补拍路径 sessionId 必须透传（2026-12-29 实测回归：漏传 → 回信 fork 新线程+origin 记错）')
   } finally {
     await plugin.stop()
   }

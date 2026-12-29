@@ -37,13 +37,22 @@ dsh --profile web --host 127.0.0.1 --port 18971 --no-open
       name: '@local/dsh-edge-collab'
       config:
         selfName: 'B'
-        displayName: 'Atlas-B'
+        displayName: '对外智能体-B'
         approvalGate: 'on'
         peer:
           name: '小北'
 ```
 
 双实例 / 临时覆盖场景仍可用 `--patch deploy/patch-fragment.yml` 临时层（内容同源）。
+
+### 3.1 实例纪律（2026-12-29 协调者裁定，测试/调试必守）
+
+工作区 registry（`~/.dsh/storages/workspace.json`）是**全局单例文件**，所有实例共享一个「对外工作区」row：
+
+1. 任何测试/调试实例必须用**专属 dataDir**（独立 `~/.dsh-<tag>/` + profile 配方，参考 `deploy/instance-a.yml` / `instance-b.yml`），不许复用用户面 profile，也不许裸启动（裸启动 dataDir=缺省 `~/.dsh`，测试会话直接落用户面）。
+2. 全局 registry 单例文件**只允许用户面实例写**。测试实例自建的工作区/会话若与全局 row 撞 cwd，会被宿主自动记账进 row（污染用户会话树）。
+3. 同机多实例**错峰启动**（间隔 ≥10s）：registry 表为进程内缓存，同秒并发 attach 是 last-writer-wins——后写者以陈旧读覆盖先写者，会丢另一实例的 pin（composer 复锁事故实证 2026-12-29）。
+4. row 里出现外来会话 id 时用宿主 API 清（row.detachSession），或停机后修持久文件；不许在实例运行中手改文件（内存不刷新=无效）。
 
 ## 4. 防火墙放行（发现不通时先查这里）
 
@@ -91,3 +100,24 @@ off = 审批闸旁路：peer 信件不再出卡停靠，回到既有自动应答
 | 配对按钮报「不在发现缓存」 | 对端 announce 过期（15s TTL），等下一拍或查对端进程是否存活 |
 | 批准后仍收不到消息 | 双端信任态是否 `authorized`（发现页行内徽标）；对端 pairPort 是否被本机防火墙 TCP 拦（同第 4 节，TCP 规则也要） |
 | 消息发出但时间线一直「已发出」 | outbox 待转发→数据面投递失败，看服务端日志 `[a2a-edge] outbox … delivery deferred` 的原因行 |
+
+## 5. 排障（日志系统，2026-12-29）
+
+分级：`debug | info | warn | error`，patch 配置键 `logLevel`（默认 `info`）。stdout 恒 info 及以上（`[a2a-log]` 前缀单行 JSON）；文件 `<dataDir>/a2a-logs/a2a.log` 全级别含 debug（5MB 滚动，保留 1 份 `.a2a.log.1`）。
+
+**信封生命周期事件码**（每行带 ts/level/envelopeId/threadId/peer/note）：
+
+| 码 | 含义 | 打点位置 |
+|---|---|---|
+| queued_local | 信封落 outbox+SENT 履历 | 发送侧 dispatchFromBlock / threadSend |
+| dispatched | outbox 冲洗投递到数据面 | 发送侧 flushOutbox |
+| peer_ack | 对端数据面 HTTP 200 受理 | 发送侧 flushOutbox |
+| delivered | 对端收件写入 inbox | 接收侧数据面 intake |
+| card_created / gate_decision | 审批门出卡 / 分类决策（gate_decision=debug） | 接收侧 pollInboxNudge |
+| admitted→injected_collab | 批准后注入协作会话 | 接收侧 pollInboxNudge |
+| pinned_report | user-initiated 结果回报注入置顶会话 | 接收侧 pollInboxNudge |
+| reply_received | 我发起线程收到对端回复 | 接收侧 pollInboxNudge |
+
+**决策点（debug 级）**：gate_decision（直通/出卡）、session_reuse / session_created / thread_session_materialized（会话决策+原因）、dup_suppressed（单发闸/去重拦截）、dispatch_deferred（投递暂缓原因）。fence_denied=warn（围栏拒绝知情卡）。
+
+**定位流程**：①patch 改 `logLevel: 'debug'` 重启 → ②按 envelopeId 查文件：`grep <envelopeId> ~/.dsh/a2a-logs/a2a.log` → ③对照上表核对跳数——缺哪一跳断在哪（例：有 queued_local 无 peer_ack=投递未受理，看 dispatch_deferred 原因；有 delivered 无 injected_collab=卡审批门，看 card_created）。队列面板状态与日志对照：queueSnapshot 每行 `lastEvent{code,label,at}`=该线程最后真实事件，面板「排队中」若日志显示 admitted/delivered 齐全即真等待，缺跳即链路断点。
