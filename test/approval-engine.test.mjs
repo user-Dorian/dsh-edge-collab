@@ -22,12 +22,13 @@ import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, readdirSyn
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { installHomeIsolation } from './_home-isolation.mjs'
 
 register('./hooks-stub.mjs', import.meta.url)
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const { A2AEdgeCollabPlugin, A2AContactsService, recordThread, EDGE_PRESET_ID } = await import('../lib/index.js')
-const { createApprovalEngine, APPROVAL_SCHEMA_VER, DEFAULT_APPROVAL_TTL_MS } = await import('../lib/approval-engine.mjs')
+const { createApprovalEngine, APPROVAL_SCHEMA_VER, DEFAULT_APPROVAL_TTL_MS, MAX_MERGED_ENV_IDS, resolveExceptionFlags, sanitizeAttachments } = await import('../lib/approval-engine.mjs')
 
 const DEV_A = 'dev-aaaaaaaaaaaaaaaaaaaaaaaa'
 const DEV_B = 'dev-bbbbbbbbbbbbbbbbbbbbbbbb'
@@ -42,6 +43,7 @@ afterEach(() => {
   process.env.USERPROFILE = ORIG_USERPROFILE
   for (const h of HOMES.splice(0)) { try { rmSync(h, { recursive: true, force: true }) } catch { /* win handles */ } }
 })
+installHomeIsolation()
 
 function makeHome() {
   const home = mkdtempSync(join(tmpdir(), 'a2a-appr-'))
@@ -91,6 +93,8 @@ const envOf = (over = {}) => ({
   ts: new Date().toISOString(),
   ...over,
 })
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 // ── E1 分类矩阵 ──────────────────────────────────────────────────────────────
 
@@ -420,8 +424,8 @@ test('E5: approvalList 出 badge/pending/closed；approvalDecide 校验 decision
 
 // ── E6/F1 + E7/F2（实现复审必修边界）─────────────────────────────────────────
 
-test('E6/F1: 冷启动混流——hold 拍不吞非 held 信，reject+归档后下一拍仍被评估', async () => {
-  const { plugin, cfg } = await makePlugin()
+test('E6/F1 (R14 逐信封跳过): 冷启动混流——held 信不阻塞非 held 信 nudge；held 保持未读，拒绝后归档', async () => {
+  const { plugin, home, cfg } = await makePlugin()
   // y1=self 发起线程（flow 类）；x1=例外旗信（R2.11 后唯一必卡的信件类）
   recordThread('t-y1', 'session-x', 'self')
   const envX = envOf({ id: 'x1', threadId: 't-x1', subject: '协作请求X', body: '请帮我完成X', high_risk_op: true })
@@ -431,21 +435,26 @@ test('E6/F1: 冷启动混流——hold 拍不吞非 held 信，reject+归档后�
   stubSessions(plugin, prompts)
   plugin.seenInbox = null // 冷启动基线：两封混流信都在盘上
   await plugin.pollInboxNudge()
-  assert.equal(prompts.length, 0, 'hold 拍不 nudge')
+  await sleep(40)
+  // R14 观察：held 逐信封跳过，不再整拍 return——y1 当拍 nudge（协作会话 +
+  // Rev.2.10 self 线程置顶回报共 2 条），x1 内容绝不进入任何 prompt。
+  assert.equal(prompts.length, 2, '非 held 信当拍放行（nudge + self 线程结果回报）')
+  assert.ok(!prompts.some((p) => /请帮我完成X/.test(JSON.stringify(p.content))), 'held 信正文不得进入 prompt')
+  assert.ok(prompts.some((p) => p.sessionId === 'session-x' && /自动回报/.test(String(p.content?.[0]?.text ?? ''))), '置顶回报在场（Rev.2.10 第 1 条）')
   const eng = createApprovalEngine({})
   const pending = eng.listApprovals().pending
   assert.equal(pending.length, 1, '只有例外旗信 X 入卡（Y 是 self 发起线程的回流，直通类）')
-  // F1 核心断言：hold 拍不得把非 held 信标已见（旧实现此处 seenInbox 含 y1 → fail）
-  assert.ok(!plugin.seenInbox?.has('B-y1.json'), 'hold 拍不得吞非 held 信')
+  assert.ok(!plugin.seenInbox?.has('B-x1.json'), 'held 信不得被标记已见（留未读态）')
+  const inbox = join(home, '.dsh', 'a2a-data', 'inbox')
+  assert.ok(existsSync(join(inbox, 'B-x1.json')), 'held 信留 inbox 等裁决')
   const svc = new A2AContactsService({ inject: () => {} }, cfg, plugin)
   const r = await svc.approvalDecide(pending[0].approvalId, 'rejected')
   assert.equal(r.ok, true)
-  // 拒绝+归档后下一拍：y1（flow）仍可被评估并触发 nudge（旧实现 y1 已被标见 → 永不被评估）
   await plugin.pollInboxNudge()
-  // Rev.2.10：y1=t-y1（self 发起）的完成通知，admitted 时除协作会话 nudge 外，
-  // 置顶会话追加一条紧凑结果回报（用户任务结果上报的机制保证）→ 共 2 条 prompt。
-  assert.equal(prompts.length, 2, 'flow 信 nudge(协作会话) + self 线程结果回报(置顶)')
-  assert.ok(prompts.some((p) => p.sessionId === 'session-x' && /自动回报/.test(String(p.content?.[0]?.text ?? ''))), '置顶回报在场（Rev.2.10 第 1 条）')
+  await sleep(40)
+  // 拒绝+归档后：held 永不进入自动车道，也不产生额外 nudge
+  assert.equal(prompts.length, 2, '拒绝后 held 信归档，不再产生 nudge')
+  assert.ok(existsSync(join(inbox, '.processed', 'B-x1.json')), '拒绝信归档 .processed')
 })
 
 test('E7/F2: >20 封积压全量评估——例外旗信无批准不放行，批准后统一 nudge', async () => {
@@ -550,6 +559,122 @@ test('同信归并：逻辑身份（threadKey+摘要）相同、envelopeId 不�
   assert.equal(readLedger().approvals[first.approvalId].arrivals, 3)
 })
 
+test('同信归并幂等（审计 #4）：已归并 envelopeId 重评不累加 arrivals、不刷新 TTL；新 id 才合并计数', async () => {
+  makeHome()
+  const eng = createApprovalEngine({})
+  const first = eng.evaluateInboundEnvelope(envOf({ id: 'e-idem-1', high_risk_op: true }), { threadInitiator: null, ttlMs: 60_000 })
+  const merged = eng.evaluateInboundEnvelope(envOf({ id: 'e-idem-2', high_risk_op: true }), { threadInitiator: null, ttlMs: 60_000 })
+  assert.equal(merged.approvalId, first.approvalId)
+  const snap1 = readLedger().approvals[first.approvalId]
+  assert.equal(snap1.arrivals, 2, '新 envelopeId 首次归并计数')
+  assert.deepEqual(snap1.mergedEnvIds, ['e-idem-1', 'e-idem-2'], '记录已归并 envIds')
+  await new Promise((r) => setTimeout(r, 25))
+  // poller 每 20s 重评：同一 envelope 重评（原信 + 已归并信）必须零副作用
+  for (let i = 0; i < 2; i++) {
+    const r1 = eng.evaluateInboundEnvelope(envOf({ id: 'e-idem-1', high_risk_op: true }), { threadInitiator: null, ttlMs: 60_000 })
+    const r2 = eng.evaluateInboundEnvelope(envOf({ id: 'e-idem-2', high_risk_op: true }), { threadInitiator: null, ttlMs: 60_000 })
+    assert.equal(r1.action, 'hold')
+    assert.equal(r2.action, 'hold')
+    assert.equal(r1.approvalId, first.approvalId)
+    assert.equal(r2.approvalId, first.approvalId)
+  }
+  const snap2 = readLedger().approvals[first.approvalId]
+  assert.equal(snap2.arrivals, 2, '重评不累加 arrivals')
+  assert.equal(snap2.expiresAt, snap1.expiresAt, '重评不刷新 TTL（卡不会永不过期）')
+  assert.equal(snap2.lastArrivedAt, snap1.lastArrivedAt, '重评不刷新 lastArrivedAt')
+  // 新的 envelopeId 才归并 + 刷新
+  const merged3 = eng.evaluateInboundEnvelope(envOf({ id: 'e-idem-3', high_risk_op: true }), { threadInitiator: null, ttlMs: 60_000 })
+  assert.equal(merged3.approvalId, first.approvalId)
+  const snap3 = readLedger().approvals[first.approvalId]
+  assert.equal(snap3.arrivals, 3)
+  assert.ok(snap3.expiresAt > snap1.expiresAt, '新归并信刷新 TTL')
+  assert.deepEqual(snap3.mergedEnvIds, ['e-idem-1', 'e-idem-2', 'e-idem-3'])
+})
+
+test('同信归并 mergedEnvIds 有界（审计 #4）：连续归并不无界增长', () => {
+  makeHome()
+  const eng = createApprovalEngine({})
+  const first = eng.evaluateInboundEnvelope(envOf({ id: 'e-bound-0', high_risk_op: true }), { threadInitiator: null })
+  const total = MAX_MERGED_ENV_IDS + 12
+  for (let i = 1; i < total; i++) {
+    eng.evaluateInboundEnvelope(envOf({ id: `e-bound-${i}`, high_risk_op: true }), { threadInitiator: null })
+  }
+  const rec = readLedger().approvals[first.approvalId]
+  assert.ok(Array.isArray(rec.mergedEnvIds))
+  assert.ok(rec.mergedEnvIds.length <= MAX_MERGED_ENV_IDS, `mergedEnvIds 有界（<= ${MAX_MERGED_ENV_IDS}）`)
+  assert.equal(rec.arrivals, total, 'arrivals 仍按新信计数')
+  // 仍在窗口内的最近 id 重评幂等
+  const lastId = `e-bound-${total - 1}`
+  const before = rec.arrivals
+  eng.evaluateInboundEnvelope(envOf({ id: lastId, high_risk_op: true }), { threadInitiator: null })
+  assert.equal(readLedger().approvals[first.approvalId].arrivals, before, '窗口内重评不累加')
+})
+
+test('审计#6: logicalKey 对完整 subject/body/flags/attachments/fromDeviceId 哈希——截断摘要相同但后文不同不归并', () => {
+  makeHome()
+  const eng = createApprovalEngine({})
+  const prefix = 'B'.repeat(220)
+  const a = eng.evaluateInboundEnvelope(envOf({ id: 'e-prefix-1', subject: '同主题', body: prefix + '-TAIL-A', high_risk_op: true }), { threadInitiator: null })
+  const b = eng.evaluateInboundEnvelope(envOf({ id: 'e-prefix-2', subject: '同主题', body: prefix + '-TAIL-B', high_risk_op: true }), { threadInitiator: null })
+  assert.equal(a.action, 'hold')
+  assert.equal(b.action, 'hold')
+  assert.notEqual(b.approvalId, a.approvalId, '前 200 字相同、后文不同 → 不同逻辑请求，各自出卡（旧实现误归并放行）')
+  // fromDeviceId / flags / attachments 差异同样不得归并
+  const c = eng.evaluateInboundEnvelope(envOf({ id: 'e-prefix-3', subject: '同主题', body: prefix + '-TAIL-A', high_risk_op: true, fromDeviceId: 'dev-cccccccccccccccccccccccc' }), { threadInitiator: null })
+  assert.notEqual(c.approvalId, a.approvalId, 'fromDeviceId 不同 → 不归并')
+  const d = eng.evaluateInboundEnvelope(envOf({ id: 'e-prefix-4', subject: '同主题', body: prefix + '-TAIL-A', high_risk_op: true, destructive: true }), { threadInitiator: null })
+  assert.notEqual(d.approvalId, a.approvalId, 'flags 不同 → 不归并')
+  const e = eng.evaluateInboundEnvelope(envOf({ id: 'e-prefix-5', subject: '同主题', body: prefix + '-TAIL-A', high_risk_op: true, attachments: [{ name: 'a.txt', size: 1 }] }), { threadInitiator: null })
+  assert.notEqual(e.approvalId, a.approvalId, 'attachments 不同 → 不归并')
+  // 规范化全文完全一致才归并
+  const a2 = eng.evaluateInboundEnvelope(envOf({ id: 'e-prefix-6', subject: '同主题', body: prefix + '-TAIL-A', high_risk_op: true }), { threadInitiator: null })
+  assert.equal(a2.approvalId, a.approvalId, '全文一致才归并')
+})
+
+test('审计#2: 归并/过期/撤销/拒绝卡归档全部信封（mergedEnvIds 不止首个；drop 不滞留未读）', async () => {
+  const { plugin, cfg } = await makePlugin()
+  const svc = new A2AContactsService({ inject: () => {} }, cfg, plugin)
+  try {
+    // ① 归并：两个不同 envelopeId 同逻辑信落在同一张卡，决定后两封都归档
+    seedInbox({ 'B-mg-1.json': envOf({ id: 'mg-1', high_risk_op: true }), 'B-mg-2.json': envOf({ id: 'mg-2', high_risk_op: true }) })
+    const r1 = plugin.approvals.evaluateInboundEnvelope(envOf({ id: 'mg-1', high_risk_op: true }), { threadInitiator: null })
+    const r2 = plugin.approvals.evaluateInboundEnvelope(envOf({ id: 'mg-2', high_risk_op: true }), { threadInitiator: null })
+    assert.equal(r2.approvalId, r1.approvalId, '同逻辑信归并')
+    assert.equal(r2.merged, true, '归并标记透出（调用方归档重复信封）')
+    assert.equal(jsonNames(inboxDir()).length, 2)
+    const dec = await svc.approvalDecide(r1.approvalId, 'rejected')
+    assert.equal(dec.ok, true)
+    assert.equal(jsonNames(inboxDir()).length, 0, '拒绝后原始+归并信封全部离开 inbox')
+    assert.equal(jsonNames(processedDir()).length, 2, '两封都进 .processed')
+    // ② 过期：TTL 到期（listApprovals sweep）后 archiveClosedApprovalEnvelopes 归档
+    seedInbox({ 'B-exp-1.json': envOf({ id: 'exp-1', high_risk_op: true }) })
+    const re = plugin.approvals.evaluateInboundEnvelope(envOf({ id: 'exp-1', high_risk_op: true }), { threadInitiator: null, ttlMs: 1 })
+    await sleep(10)
+    plugin.archiveClosedApprovalEnvelopes()
+    assert.equal(jsonNames(inboxDir()).length, 0, '过期卡信封归档')
+    assert.ok(jsonNames(processedDir()).includes('B-exp-1.json'), '过期信封落 .processed')
+    // ③ 撤销：approved → revoked 同样归档名下信封
+    seedInbox({ 'B-rev-1.json': envOf({ id: 'rev-1', subject: '撤销主题', high_risk_op: true }) })
+    const rv = plugin.approvals.evaluateInboundEnvelope(envOf({ id: 'rev-1', subject: '撤销主题', high_risk_op: true }), { threadInitiator: null })
+    assert.equal((await svc.approvalDecide(rv.approvalId, 'approved')).ok, true)
+    const rv2 = await svc.approvalDecide(rv.approvalId, 'revoked')
+    assert.equal(rv2.ok, true)
+    assert.equal(jsonNames(inboxDir()).length, 0, '撤销后信封归档')
+    assert.ok(jsonNames(processedDir()).includes('B-rev-1.json'))
+    // ④ poller drop 路径：已过期卡的信封重评 drop → 归档，不被 seenInbox 吞掉
+    seedInbox({ 'B-drp-1.json': envOf({ id: 'drp-1', subject: 'drop 主题', high_risk_op: true }) })
+    plugin.approvals.evaluateInboundEnvelope(envOf({ id: 'drp-1', subject: 'drop 主题', high_risk_op: true }), { threadInitiator: null, ttlMs: 1 })
+    await sleep(10)
+    const prompts = []
+    stubSessions(plugin, prompts)
+    plugin.seenInbox = new Set()
+    await plugin.pollInboxNudge()
+    assert.equal(jsonNames(inboxDir()).length, 0, 'drop 路径归档信封')
+    assert.ok(jsonNames(processedDir()).includes('B-drp-1.json'))
+    assert.equal(prompts.length, 0, 'drop 不 nudge')
+  } finally { await plugin.stop() }
+})
+
 test('同信归并边界：摘要不同=不同卡；closed 卡不归并（拒绝后重达=重新请求出新卡）', () => {
   makeHome()
   const eng = createApprovalEngine({})
@@ -564,4 +689,115 @@ test('同信归并边界：摘要不同=不同卡；closed 卡不归并（拒绝
   assert.notEqual(again.approvalId, a.approvalId, 'closed 不归并——重新请求人类再裁')
   const led = readLedger()
   assert.equal(Object.values(led.approvals).filter((r) => r.status === 'pending').length, 2)
+})
+
+// ── P0-2：配对卡 closed 不归并 + 启动陈旧卡清理 ─────────────────────────────
+
+test('P0-2: pairing card——pending 同 request 幂等；closed 卡不命中，重发同一 request 出新 pending 卡', () => {
+  makeHome()
+  const eng = createApprovalEngine({})
+  const payload = { requestId: 'pair-r1', deviceId: DEV_B, displayName: 'B', fp: 'f'.repeat(32), purpose: 'x', caps: [] }
+  const c1 = eng.createPairingCard(payload)
+  assert.equal(c1.ok, true)
+  const dup = eng.createPairingCard(payload)
+  assert.equal(dup.existed, true, 'pending 卡按 requestId 去重')
+  assert.equal(dup.approvalId, c1.approvalId)
+  assert.equal(eng.decide(c1.approvalId, 'rejected', { via: 'test' }).ok, true)
+  const c2 = eng.createPairingCard(payload)
+  assert.equal(c2.ok, true)
+  assert.equal(c2.existed, undefined, 'closed 卡不得命中——重发出新卡')
+  assert.notEqual(c2.approvalId, c1.approvalId)
+  assert.equal(eng.listApprovals().pending.length, 1, '新 pending 卡可被人类裁决')
+})
+
+test('P0-2: expireOrphanPairingCards——无 pending 请求对应的陈旧配对卡启动即过期', () => {
+  makeHome()
+  const eng = createApprovalEngine({})
+  const live = eng.createPairingCard({ requestId: 'pair-live', deviceId: DEV_B, displayName: 'B', fp: 'f'.repeat(32), purpose: 'x', caps: [] })
+  const dead = eng.createPairingCard({ requestId: 'pair-dead', deviceId: DEV_B, displayName: 'B', fp: 'g'.repeat(32), purpose: 'x', caps: [] })
+  const n = eng.expireOrphanPairingCards(['pair-live'])
+  assert.equal(n, 1)
+  assert.equal(eng.listApprovals().pending.length, 1)
+  assert.equal(eng.listApprovals().pending[0].approvalId, live.approvalId)
+  const rec = eng.getApproval(dead.approvalId)
+  assert.equal(rec?.status, 'expired')
+  assert.match(String(rec?.reason ?? ''), /stale pairing/)
+  assert.equal(eng.getApproval(live.approvalId)?.status, 'pending', '有 pending 请求的卡保留')
+})
+
+// ── P0-4：协作 preset 去除交互型 ask-user + 无人值守禁提问声明 ───────────────
+
+test('P0-4: preset/所有部署 yml 不含 tool-ask-user；persona 与 nudge 声明无人值守禁止提问', async () => {
+  const { readFileSync: rf } = await import('node:fs')
+  const { dirname: dn } = await import('node:path')
+  const here = dn(fileURLToPath(import.meta.url))
+  const ymls = [
+    join(here, '..', 'cordis.patch.yml'),
+    join(here, '..', 'deploy', 'patch-fragment.yml'),
+    join(here, '..', 'deploy', 'instance-a.yml'),
+    join(here, '..', 'deploy', 'instance-b.yml'),
+    join(here, '..', 'deploy', 'instance-t.yml'),
+  ]
+  for (const f of ymls) {
+    const txt = rf(f, 'utf8')
+    assert.ok(!/tool-ask-user/.test(txt), `${f} 不得含 tool-ask-user`)
+    assert.ok(!/dsh-tool-ask-user/.test(txt), `${f} 不得含 @deepseek-ai/dsh-tool-ask-user`)
+    assert.match(txt, /禁止向用户提问/, `${f} persona 含无人值守禁提问声明`)
+  }
+  const idx = rf(join(here, '..', 'lib', 'index.js'), 'utf8')
+  assert.match(idx, /禁止调用提问/, 'nudge 提示词明确禁止调用提问工具')
+})
+
+// ── 静态审查修复（#4 例外旗唯一 resolver / #12 decided 卡补迁移 / #13 脱敏）──
+
+test('#4: 例外旗唯一 resolver——显式数组原样生效（含 []）、白名单拒绝保留键，引擎同口径', () => {
+  assert.deepEqual(resolveExceptionFlags(undefined), ['high_risk_op', 'destructive', 'outside_workspace_data'], '未配置 → 默认三类')
+  assert.deepEqual(resolveExceptionFlags(['custom_flag']), ['custom_flag'], '显式数组原样生效（不与默认并集）')
+  assert.deepEqual(resolveExceptionFlags([]), [], '显式 [] 清空默认清单')
+  assert.deepEqual(resolveExceptionFlags(['custom_flag', 'from', 'id', 'toDeviceId', 'bad name', 'custom_flag', '__proto__']), ['custom_flag'], '保留键/非法名/重复被拒')
+  makeHome()
+  const eng = createApprovalEngine({})
+  // [] 生效：默认 high_risk_op 不再出卡
+  const v0 = eng.evaluateInboundEnvelope(envOf({ id: 'ex-0', high_risk_op: true }), { threadInitiator: null, exceptionFlags: [] })
+  assert.equal(v0.action, 'nudge', 'exceptionFlags=[] → 默认旗不命中，全直通')
+  // 自定义清单生效且默认旗不命中
+  const v1 = eng.evaluateInboundEnvelope(envOf({ id: 'ex-1', high_risk_op: true }), { threadInitiator: null, exceptionFlags: ['only_this'] })
+  assert.equal(v1.action, 'nudge')
+  const v2 = eng.evaluateInboundEnvelope(envOf({ id: 'ex-2', only_this: true }), { threadInitiator: null, exceptionFlags: ['only_this'] })
+  assert.equal(v2.action, 'hold')
+  assert.equal(readLedger()?.approvals?.[v2.approvalId]?.type, 'capability_call')
+  // 未传 → 默认三类仍出卡
+  const v3 = eng.evaluateInboundEnvelope(envOf({ id: 'ex-3', high_risk_op: true }), { threadInitiator: null })
+  assert.equal(v3.action, 'hold')
+})
+
+test('#12: expireOrphanPairingCards 纳入 decidedMap——配对已裁决的 pending 卡补迁移而非误过期', () => {
+  makeHome()
+  const eng = createApprovalEngine({})
+  const a = eng.createPairingCard({ requestId: 'pair-ok', deviceId: DEV_B, displayName: 'B', fp: 'a'.repeat(32), purpose: 'x', caps: [] })
+  const b = eng.createPairingCard({ requestId: 'pair-no', deviceId: DEV_B, displayName: 'B', fp: 'b'.repeat(32), purpose: 'x', caps: [] })
+  const c = eng.createPairingCard({ requestId: 'pair-dead', deviceId: DEV_B, displayName: 'B', fp: 'c'.repeat(32), purpose: 'x', caps: [] })
+  const n = eng.expireOrphanPairingCards(['pair-ok', 'pair-no'], { 'pair-ok': true, 'pair-no': false })
+  assert.equal(n, 3, '3 张卡全部有变更')
+  assert.equal(eng.getApproval(a.approvalId)?.status, 'approved', 'decided approved → 卡补 approved')
+  assert.equal(eng.getApproval(a.approvalId)?.decidedVia, 'reconcile')
+  assert.equal(eng.getApproval(b.approvalId)?.status, 'rejected', 'decided rejected → 卡补 rejected')
+  assert.equal(eng.getApproval(c.approvalId)?.status, 'expired', '不在 live/decided → 才过期')
+})
+
+test('#13: sanitizeAttachments——白名单 {name,size,sha,path} + 数量/长度/大小钳制', () => {
+  const raw = [
+    { name: ' ok.txt ', size: 5, sha: 'abc123', path: ' /tmp/x ', extra: 'drop' },
+    { name: '', size: 1 },
+    { name: 'n'.repeat(300), size: 999999999999, sha: 'zz-not-hex' },
+    null,
+  ]
+  const out = sanitizeAttachments(raw)
+  assert.equal(out.length, 2)
+  assert.deepEqual(out[0], { name: 'ok.txt', size: 5, sha: 'abc123', path: '/tmp/x' })
+  assert.equal(out[1].name.length, 200)
+  assert.equal(out[1].size, 268435456)
+  assert.equal('sha' in out[1], false)
+  const many = Array.from({ length: 30 }, (_, i) => ({ name: 'f' + i }))
+  assert.equal(sanitizeAttachments(many).length, 20, '数量上限 20')
 })

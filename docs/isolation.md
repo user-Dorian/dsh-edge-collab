@@ -1,7 +1,7 @@
 # dsh-edge-collab 隔离声明（isolation.md）
 
 定版 2026-12-29 · 适用 dsh CLI 0.2.1-rc.5（本机运行版）。
-证据源码根：`C:/Users/20664/apps/nodejs/node_modules/@deepseek-ai/dsh/`（下称 `$DSH`），
+证据源码根：`<dsh-install-root>/node_modules/@deepseek-ai/dsh/`（下称 `$DSH`），
 插件内文件以 `lib/`、`test/` 相对路径引用，行号为本仓库当前版本。
 
 ## 0. 结论一句话
@@ -15,9 +15,10 @@ shell、宿主搜索、技能加载、子智能体派生、网络抓取五个执
 ### 1.1 工具面收敛（preset 剔除）
 
 - `edge-collab-agent` 预设 plugins 最终成员：persona / agent-instructions / time-context /
-  tool-fs / command-goal / tool-goal / planning 组 / compaction 组 / tool-ask-user /
-  tool-todo / present（`cordis.patch.yml` preset-edge-collab 行；`deploy/patch-fragment.yml`
-  同源；E9 约定测试对两份文件做一致性断言）。
+  edge-collab-bridge（`@local/dsh-edge-collab/preset-bridge`，preset 作用域桥：动态联系人/协议
+  上下文 + `a2a_send` / `a2a_contacts_list` 工具）/ tool-fs / command-goal / tool-goal /
+  planning 组 / compaction 组 / tool-todo / present（`cordis.patch.yml` preset-edge-collab 行；
+  `deploy/patch-fragment.yml` 与 `deploy/instance-*.yml` 同源）。
 - 整行剔除（原成员 → 理由）：
 
 | 剔除成员 | 理由 |
@@ -27,10 +28,13 @@ shell、宿主搜索、技能加载、子智能体派生、网络抓取五个执
 | skill-filesystem + tool-skill | 加载用户本机 skills 内容进上下文＝隐私面+注入面 |
 | delegation 组（tool-subagent-control / list-agents / tool-subagent spawn / fork） | 子智能体派生面；预设继承关系未收紧前不开放 |
 | tool-web | 任意 URL fetch＝数据外传通道 |
+| tool-ask-user | 协作线程无人值守，禁止向用户提问（P0-4） |
 
-- 剔除后模型剩余工具 = tool-fs 四件（read/read_image/write/edit）+ goal/todo/plan-mode/
-  ask-user/present/compaction——全部为会话内状态或本地交互工具，无 shell、无网络、
-  无派生执行体。
+- 剔除后模型剩余工具 = tool-fs 四件（read/read_image/write/edit）+ 协作专用两件
+  （`a2a_send` / `a2a_contacts_list`，均经 preset 作用域桥只触达插件本地协作信封/联系人簿，
+  无 shell、无网络、无任意文件路径）+ goal/todo/plan-mode/present/compaction——全部为会话内
+  状态、本地交互或插件受控协作通道，无 shell、无网络、无派生执行体。桥插件只在 preset
+  作用域注册（`dsh-system-prompt` / `dsh-tools` 按 scope 过滤），用户原生会话零注入。
 - 申报：剔除同时关闭的执行面 = shell 执行、宿主搜索、技能注入、子智能体派生、网络
   fetch。协作收发本身不依赖其中任何一项（走插件 RPC 与数据面，非模型工具）。
 
@@ -67,7 +71,7 @@ shell、宿主搜索、技能加载、子智能体派生、网络抓取五个执
 - **cwd 回退收紧**：回退链不再从用户会话堆推导 cwd（uiWorkspaceCwdOf 已移除），只认
   registry 锚、账本钉存 edgeSessionCwd、workspaceRoot 三者（lib/index.js create 落点段）。
 - 本机实证（pure-a 裸启动，2026-12-29）：前架构期遗产 pin（session-73b0d950…，cwd=
-  `D:\workbench\DSH`、已归档、standard 预设）被守卫弃钉，新会话 CREATED 并钉存于对外
+  `<legacy-user-workspace>`、已归档、standard 预设）被守卫弃钉，新会话 CREATED 并钉存于对外
   工作区（pure-a17 日志）；净场后 a19 重启零 ISOLATION、零 nudge failed、quiet reuse。
 - 预设声明面由 E9 约定测试固化：断言预设不含 4 个 shell 门控成员 + 上表全部越界
   执行面，且 deploy/patch-fragment.yml 双侧一致（test/approval-engine.test.mjs E9）。
@@ -85,12 +89,13 @@ shell、宿主搜索、技能加载、子智能体派生、网络抓取五个执
   （spec Rev.2.10 第 2 条）。注入内容仅含信封正文摘要（≤300 字/封），不携带
   账本/簿内其他数据。
 
-- 入站文件名 = 服务端自算 sha256 hex：lib/dataplane.mjs:126（digest('hex')）、:129
+- 入站文件名 = 服务端自算 sha256 hex：lib/dataplane.mjs:208（digest('hex')）、:211
   （`join(root, sha + '.bin')`）——对端不控制任何路径分量，写盘只落 cfg.filesRoot。
-- GET 文件读按目录枚举名匹配 8-hex 前缀（lib/dataplane.mjs:147-150），URL 不进入
+- GET 文件读按目录枚举名匹配 8-hex 前缀（lib/dataplane.mjs:229-237），URL 不进入
   文件系统拼接。
-- **审批决定 UI-only**：approvalDecide 是 typert RPC 面（lib/typert.host.js:486-494
-  描述符），唯一调用方 = web UI（lib/client.js:1490）。模型工具面不含任何 RPC 方法名
+- **审批决定 UI-only**：approvalDecide 是 typert RPC 面（lib/typert.host.js:596-603
+  描述符），唯一调用方 = web UI（lib/client.js:2395 approvalDecideFlow；CLIENT_DESCRIPTORS
+  登记 :3412-3415）。模型工具面不含任何 RPC 方法名
   入口；tool-web 剔除后模型无网络面，无法触达 gateway——「会话内模型自批」不可达。
 - **审批门语义=知情可视化+例外裁决，非全量许可闸（Rev.2.11，2026-12-29 用户裁定
   「特殊情况再批准，基本操作不弹批准」）**：默认全直通——智能体在沙箱围栏内能满足
@@ -103,7 +108,12 @@ shell、宿主搜索、技能加载、子智能体派生、网络抓取五个执
   申报），写面仍被 fs-sandbox fence 锁死在对外工作区+临时目录——围栏是唯一强制，
   审批门只做例外裁决与知情可视化。M1/E8 noReply 收窄与绝对发起者对账拦截随默认
   直通退役（对端伪造线程归属在围栏内已无可窃取面；例外旗仍硬拦）。
-- 插件未注册任何模型工具（`registerTool|tools:` 在 lib/ 零命中）：模型面 = preset tools。
+- 插件**模型工具面收敛**（D1/D2，2026-12-29 第 4 轮修复）：全局插件仍不注册工具
+  （`lib/index.js` 无 `tools.register`）；仅在 `edge-collab-agent` 预设作用域经
+  `lib/preset-bridge.mjs` 注册两件受控工具——`a2a_send`（参数 target/body/可选
+  subject/no_reply/例外旗；执行走 `dispatchParsedSend` 同一信封装配/去重/生命周期/
+  日志链，只写本插件 SENT+outbox 信封文件）与 `a2a_contacts_list`（只读联系人簿 +
+  信任态）。二者不暴露任意文件路径/shell/网络；用户原生会话不可见。
 
 ## 2. 提示词层（非强制，模型可违反）
 
@@ -113,6 +123,13 @@ shell、宿主搜索、技能加载、子智能体派生、网络抓取五个执
 - **联系人簿摘要只读注入（2026-12-29 联系人感知单）**：每轮自动触发上下文（nudge）
   附联系人摘要（名称/设备尾号/信任状态/最近协作时间），零联系人也注入一行如实声明
   ——只读，插件不提供任何写簿工具；R5 联系人簿 UI 视图（用户侧）不受影响。
+  **D1/D2 扩展（2026-12-29 第 4 轮）**：置顶会话（用户手打输入）同样经 preset 作用域
+  `systemPrompt.context` 每步动态注入联系人簿（含信任态/可否协作）与 `a2a_send` 协议；
+  模型必须调用 `a2a_send` 才能真实出站；自然语言称已发但无出站/无工具调用时记
+  `a2a_block_missing` 并回注可见纠正提示（`a2a_hallucination_guard`）。注入仅限
+  `edge-collab-agent` 预设会话（置顶+协作线程），用户原生会话零污染。
+  **D3**：批准结论（approvalId/决定时间/decision）写入 nudge prompt 并打点
+  `approval_verdict_injected`，模型据此执行而非误称未批准。
 
 ## 3. 残余风险与后续（如实申报）
 
@@ -130,11 +147,18 @@ shell、宿主搜索、技能加载、子智能体派生、网络抓取五个执
 4. **TOCTOU 缝隙**：fs-sandbox 自述 containment 非 kernel 边界，祖先 symlink 竞态被
    缩窄但接受（`$DSH/.../dsh-fs-sandbox/lib/index.js:73-76`）——harness 威胁模型内，
    不在插件层修。
-5. **同机多实例共享缺省 dataDir（~/.dsh）时的账本竞态**：多角色共享 a2a-state.json 为
+5. **同机多实例共享缺省 dataDir（~/.dsh，或设置的 `$DSH_HOME`）时的账本竞态**：多角色共享 a2a-state.json 为
    既定语义；本机 dev 环境曾出现多代实例并行写同一账本（含旧 keepalive-all.mjs 在
-   端口空出时按旧配方重拉实例的行为），已清场并实测收敛。真实部署一机一实例，无此面。
-6. **dataplane 配对端点免凭据**（/a2a/pair/*，仅发 bus 事件、无 fs/执行效果，
-   lib/dataplane.mjs:100-106）；unsolicited pair_response 拒收有 warn。对端高频发包=
+   端口空出时按旧配方重拉实例的行为），已清场并实测收敛。**D4 定版口径**：同机多实例
+   必须 per-instance 隔离 `dataDir`/`workspaceRoot` + 宿主 `storage-json.root` 与
+   `session-persistence-jsonl.root`（`deploy/instance-*.yml` 模板）；共享默认 root
+   不受支持，插件 guard 只读告警不回写；启动自检在默认单实例 / 独立 `$DSH_HOME`
+   布局不误报（仅 debug `workspace_isolation_default`），确有共享 root 冲突证据
+   （隔离 root 启用但共享默认 registry boot 后仍被写，或共享默认 registry 已含
+   其它实例对外工作区 row）才打 `workspace_isolation_missing` warn。
+6. **dataplane 配对端点免凭据**（`/a2a/pair/request` 与 `/a2a/pair/response`，
+   lib/dataplane.mjs:117-146；AgentCard 免凭据 :108-112）——仅承载配对载荷交上游
+   pairing 验签、无 fs/执行效果；unsolicited pair_response 拒收有 warn。对端高频发包=
    资源面而非隔离面（限流留待后续批次）。
 7. **协作会话历史不保（Rev.2.7，2026-12-29 用户裁定②③）**：线程协作会话死亡
    （宿主 blank 回收/用户手删）或落归档集 → 同题重建重挂，历史消息不迁移不保留
@@ -143,12 +167,16 @@ shell、宿主搜索、技能加载、子智能体派生、网络抓取五个执
 
 ## 4. 验证记录（2026-12-29 本批）
 
-- `node --test` 56/56（新增 A1 隔离守卫用例：陈旧 pin 弃钉重建+账本锚清理；E9 扩展
-  越界执行面双侧断言；A1 工作区锚用例改断言「create 固定落对外工作区根」契约）。
+- `node --test` 198/198 全绿（第 4 轮 D1–D5 修复新增 `test/core-fixes-r4.test.mjs`
+  7 例：preset 作用域联系人/协议注入 + a2a_send/a2a_contacts_list 真实出站、幻觉纠正
+  提示、批准结论进 prompt/approval_verdict_injected、拒绝卡 queueSnapshot 幽灵行、
+  storage 隔离解析/自检/模板/桥声明）。真机 headed 浏览器 + 真实模型复验由独立验证者
+  执行，本文件不宣称真机已验。
+- 历史批：`node --test` 56/56（A1 隔离守卫 + E9 越界执行面双侧断言）。
 - 裸启动（无 --patch，bundle 即装即生效）pure-a/pure-b 于 127.0.0.1:18981/18982：
   - 守卫实证：a17 日志 `ISOLATION: pinned session session-73b0d950… cwd ≠ 对外工作区
     — discarding stale ledger pin` → `edge session CREATED …(pinned in a2a-state.json)`；
   - 净场后 a19：零 ISOLATION、零 nudge failed、quiet reuse、双端口 LISTENING；
-  - UI 实测（Playwright）：Atlas 入口点击 → 会话打开（页题 "Atlas — DeepSeek Harness"）、
+  - UI 实测（Playwright）：对外专属会话入口点击 → 会话打开（页题 "<displayName> — DeepSeek Harness"）、
     原生输入框在、控制台零 error。
 - 部署三副本同步（repo + `~/.dsh/profiles/pure-a` + `~/.dsh/profiles/pure-b`，diff 一致）。

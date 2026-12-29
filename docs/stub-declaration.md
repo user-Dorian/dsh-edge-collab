@@ -6,7 +6,7 @@
 
 | # | 元素 | 位置 | 当前假值/占位 | 真值来源 | 接通时点 | 申报轮次 |
 |---|---|---|---|---|---|---|
-| S1 | 线程 composer 模型行「承办方模型 A2A」 | 联系人线程视图底部 composer（ThreadComposer） | 标签文案与 A2A 徽标为静态展示；下拉不展开 | 承办方 Atlas 侧会话的实际模型/推理等级（threadIndex/thread RPC 增补承办方模型字段，或工作台状态块读取） | P3+ | 2026-12-28 |
+| S1 | 线程 composer 模型行「承办方模型 A2A」 | 联系人线程视图底部 composer（ThreadComposer） | 标签文案与 A2A 徽标为静态展示；下拉不展开 | 承办方（对端）侧会话的实际模型/推理等级（threadIndex/thread RPC 增补承办方模型字段，或工作台状态块读取） | P3+ | 2026-12-28 |
 | S2 | composer 附件「＋」钮 | 同上 uV2eYG_tools | 按钮可见无动作（无文件选择） | 信封附件通道（thread() attachments 字段已预留，dataplane 文件端点已备 SHA-256 去重上传/下载，缺 UI 文件选择器与信封附件组装） | P3+ | 2026-12-28 |
 | S3 | 资源中心「对外工作区」「记忆与知识库」两视图 | 中区管理视图（openCenterView） | 诚实空态页（写明随后续批次交付），无数据无操作 | 本地对外工作区视图载体（目录已随插件启用创建，Q5 已结案）、协作记忆库 | P3+ | 2026-12-28 |
 
@@ -16,7 +16,7 @@
 
 ## 假件核对（本轮验收记录）
 - 线程 composer 输入框/Enter/发送钮：**真功能**（threadSend → 本地账本 → outbox → P3 数据面 LAN 投递 → 对端 inbox → 审批闸 → 对端时间线）。
-- Atlas 首行/会话窗：真功能（openSession 结构性复用原生整套会话，模型/API key=原生真实链路）；会话=**Atlas 专属会话**（Rev.2.5n：钉存 a2a-state.json，标题=displayName，poller 自动流与用户直驱发言同会话=完整履历）。
+- 对外专属会话首行/会话窗：真功能（openSession 结构性复用原生整套会话，模型/API key=原生真实链路）；会话=**对外专属会话**（Rev.2.5n：钉存 a2a-state.json，标题=displayName，poller 自动流与用户直驱发言同会话=完整履历）。
 - 原生会话（用户 tab）：原生本体零触碰。
 - 待办/工作状态/任务队列（右栏工作台）：真数据（本地审批账本+本地账本行聚合）。
 - 发现页/配对卡/能力声明页：真功能（P3 三模块真件，见下）。
@@ -27,7 +27,7 @@
 - 2026-12-29（P3 轮）：
   - **清除 H1**：投递 chip 转真——数据面投递获对端 HTTP 200 受理后写 SENT 副本 delivered 标记（deliveryStatus RPC 读真值；「已读」语义留槽位，对端消费状态不越界代答）。
   - **清除 H2**：peerSignal / peerActivity 转真——在线状态=发现缓存真值（ONLINE=15s TTL 内新鲜在场）；queueList 的「对端恢复中」占位随之消失。
-  - **清除 H3**：对外工作区转真——Q5 结案（缺省 <dataDir>/a2a-workspace，config workspaceRoot 可覆盖），幂等 ensure，atlasSession RPC 返回真实路径。
+  - **清除 H3**：对外工作区转真——Q5 结案（缺省 <dataDir>/a2a-workspace，config workspaceRoot 可覆盖），幂等 ensure，edgeSession RPC 返回真实路径。
   - **清除 H4**：联系人在线状态转真——directory 卡片 ONLINE/OFFLINE=发现缓存真值；联系人线程头「在线/离线」chip 联动。
   - **S3 收窄**：发现（附近智能体）与能力声明与策略两视图转真（真实发现列表+配对操作；本侧 AgentCard v1.0）——S3 只保留「对外工作区」「记忆与知识库」两未交付视图。
   - S1/S2 保留：composer 模型行与附件钮仍为占位（真值来源已列）。

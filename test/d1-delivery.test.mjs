@@ -10,6 +10,7 @@ import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, readdirSyn
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { installHomeIsolation } from './_home-isolation.mjs'
 
 register('./hooks-stub.mjs', import.meta.url)
 
@@ -27,6 +28,7 @@ afterEach(() => {
   process.env.USERPROFILE = ORIG_USERPROFILE
   for (const h of HOMES.splice(0)) { try { rmSync(h, { recursive: true, force: true }) } catch { /* win handles */ } }
 })
+installHomeIsolation()
 
 function makeHome() {
   const home = mkdtempSync(join(tmpdir(), 'a2a-d1-'))
@@ -115,4 +117,116 @@ test('D1/R2.10: dispatchTurnOnce 透传 sessionId——watchTurnDispatch 补拍�
   } finally {
     await plugin.stop()
   }
+})
+
+// ── P0-3：a2a 块显式例外旗 + 附件 → 出站信封字段（审批卡/透传前提）──────────
+
+test('P0-3: a2a 块声明例外旗（a2a_<flag>/a2a_exception_flags）与附件 → 信封落字段，未知旗被过滤', async () => {
+  makeHome()
+  const cfg = { edgeServices: false, selfName: 'A', peer: { name: 'B' } }
+  const plugin = new A2AEdgeCollabPlugin({ inject: () => {} }, cfg)
+  try {
+    plugin.edgeSessionId = 'session-x'
+    const att = [{ name: 'report.md', size: 12, sha: 'abcd1234' }]
+    const turn = '需要人工确认的高风险操作。\n```a2a\n' + JSON.stringify({
+      a2a_target: 'B',
+      a2a_body: '请删除工作区外的文件',
+      a2a_high_risk_op: true,
+      a2a_outside_workspace_data: true,
+      a2a_exception_flags: ['destructive', 'not_a_real_flag'],
+      a2a_attachments: att,
+    }) + '\n```'
+    await plugin.dispatchFromBlock(turn, 'session-pin')
+    const sent = Object.values(readJsonDir(sentBox()))
+    assert.equal(sent.length, 1)
+    const env = sent[0]
+    assert.equal(env.high_risk_op, true, 'a2a_high_risk_op → 顶层 high_risk_op')
+    assert.equal(env.outside_workspace_data, true, 'a2a_outside_workspace_data → 顶层字段')
+    assert.equal(env.destructive, true, 'a2a_exception_flags 白名单旗生效')
+    assert.equal('not_a_real_flag' in env, false, '未知旗不落信封')
+    assert.deepEqual(env.attachments, att, 'a2a_attachments → 信封 attachments')
+    // 默认无旗：信封无例外旗字段，attachments=[]
+    await plugin.dispatchFromBlock('普通回复\n```a2a\n{"a2a_target":"B","a2a_body":"无需审批"}\n```', 'session-pin')
+    const sent2 = Object.values(readJsonDir(sentBox())).find((e) => e.body === '无需审批')
+    assert.ok(sent2)
+    assert.equal('high_risk_op' in sent2, false)
+    assert.deepEqual(sent2.attachments, [])
+  } finally {
+    await plugin.stop()
+  }
+})
+
+// ── P0-1：dispatchFromBlock 发信挂 outstanding（生命周期状态机接入）─────────
+
+test('P0-1: dispatchFromBlock 出站挂 outstanding 并持久化进 threads 账本', async () => {
+  makeHome()
+  const cfg = { edgeServices: false, selfName: 'A', peer: { name: 'B' } }
+  const plugin = new A2AEdgeCollabPlugin({ inject: () => {} }, cfg)
+  try {
+    plugin.edgeSessionId = 'session-x'
+    await plugin.dispatchFromBlock('```a2a\n{"a2a_target":"B","a2a_body":"任务正文"}\n```', null)
+    const led = JSON.parse(readFileSync(join(process.env.USERPROFILE, '.dsh', 'a2a-threads.json'), 'utf8'))
+    const rows = Object.values(led.threads ?? {})
+    assert.equal(rows.length, 1)
+    const row = rows[0]
+    assert.equal(row.state, 'open')
+    assert.ok(row.outstanding, 'outstanding 已挂（发信后等待回执）')
+    assert.ok(row.outstanding.messageId)
+    assert.equal(row.outstanding.toDeviceId, DEV_B)
+    assert.equal(row.peerDeviceId, DEV_B, 'threadSend/dispatch 记录 peer 归属')
+  } finally {
+    await plugin.stop()
+  }
+})
+
+test('#4/#13: 出站例外旗 resolver 唯一口径（配置 []/自定义）+ 保留键不可覆盖身份 + 附件脱敏', async () => {
+  // 默认配置：保留键/非法旗被拒，身份字段不可被覆盖
+  makeHome()
+  const cfg = { edgeServices: false, selfName: 'A', peer: { name: 'B' } }
+  const plugin = new A2AEdgeCollabPlugin({ inject: () => {} }, cfg)
+  try {
+    plugin.edgeSessionId = 'session-x'
+    const turn = '```a2a\n' + JSON.stringify({
+      a2a_target: 'B', a2a_body: '高风险请求',
+      a2a_high_risk_op: true,
+      a2a_from: 'evil', a2a_id: 'evil', a2a_toDeviceId: 'evil-dev', a2a_noReply: true,
+      a2a_attachments: [
+        { name: ' ok.txt ', size: 4, sha: 'abcd', path: '/tmp/ok', extra: 'drop' },
+        { name: '', size: 1 },
+      ],
+    }) + '\n```'
+    await plugin.dispatchFromBlock(turn, 'session-x')
+    const env = Object.values(readJsonDir(sentBox()))[0]
+    assert.ok(env, '信封落盘')
+    assert.notEqual(env.id, 'evil', '保留键 id 不可被异常旗覆盖')
+    assert.equal(env.from, '对外智能体', 'from 不可被覆盖')
+    assert.equal(env.toDeviceId, DEV_B, 'toDeviceId 不可被覆盖')
+    assert.equal(env.fromDeviceId, DEV_A)
+    assert.equal(env.high_risk_op, true)
+    assert.equal(env.from, '对外智能体')
+    assert.equal('evil' in env, false)
+    assert.deepEqual(env.attachments, [{ name: 'ok.txt', size: 4, sha: 'abcd', path: '/tmp/ok' }], '附件白名单+折叠脱敏')
+  } finally { await plugin.stop() }
+
+  // 显式 []：默认三类不再生效
+  makeHome()
+  const pEmpty = new A2AEdgeCollabPlugin({ inject: () => {} }, { edgeServices: false, selfName: 'A', peer: { name: 'B' }, gateExceptionFlags: [] })
+  try {
+    pEmpty.edgeSessionId = 'session-x'
+    await pEmpty.dispatchFromBlock('```a2a\n{"a2a_target":"B","a2a_body":"空清单","a2a_high_risk_op":true}\n```', 'session-x')
+    const env = Object.values(readJsonDir(sentBox())).find((e) => e.body === '空清单')
+    assert.equal('high_risk_op' in env, false, 'gateExceptionFlags=[] → 默认旗不声明')
+  } finally { await pEmpty.stop() }
+
+  // 显式自定义清单：原样生效（不并集默认）
+  makeHome()
+  const pCustom = new A2AEdgeCollabPlugin({ inject: () => {} }, { edgeServices: false, selfName: 'A', peer: { name: 'B' }, gateExceptionFlags: ['from', 'custom_flag'] })
+  try {
+    pCustom.edgeSessionId = 'session-x'
+    await pCustom.dispatchFromBlock('```a2a\n{"a2a_target":"B","a2a_body":"自定义旗","a2a_custom_flag":true,"a2a_high_risk_op":true}\n```', 'session-x')
+    const env = Object.values(readJsonDir(sentBox())).find((e) => e.body === '自定义旗')
+    assert.equal(env.custom_flag, true, '自定义白名单旗生效')
+    assert.equal('high_risk_op' in env, false, '显式清单不与默认并集')
+    assert.equal(env.from, '对外智能体', '保留键 from 即便在配置清单也被 resolver 拒绝，不覆盖身份')
+  } finally { await pCustom.stop() }
 })

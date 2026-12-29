@@ -1,5 +1,6 @@
 # dsh-edge-collab patch fragment (P3 LAN 发现/配对/数据面) — merge into your instance patch yml.
-# The edge package is standalone (Rev.2.5l 终裁): local data dir ~/.dsh/a2a-data/ +
+# The edge package is standalone (Rev.2.5l 终裁): local data root = $DSH_HOME or
+# ~/.dsh (default ~/.dsh when $DSH_HOME is unset/blank) — data dir <data-root>/a2a-data/ +
 # local ledgers (a2a-contacts.json / a2a-threads.json schemaVer:2 / a2a-state.json /
 # a2a-device-keys.json / a2a-pairing.json / a2a-approvals.json). It owns the 对外智能体专属
 # 会话 (Rev.2.5n), the approval gate (approvalGate on|off, 选型 5 场景保持开关), the
@@ -26,17 +27,34 @@
         # 带下列任一真值字段才出卡。三类例外=①本清单 ②围栏拒绝转知情卡（内置）
         # ③配对/信任变更（pair 服务自带）。整行覆盖可增删旗名。
         gateExceptionFlags: ['high_risk_op', 'destructive', 'outside_workspace_data']
-        # 分级日志：debug|info|warn|error，默认 info（debug 只落 a2a-logs/a2a.log 文件，
-        # stdout 恒 info+）。排障流程见 deploy/bootstrap-remote.md §5。
+        # 分级日志（2026-12-29 深化）：debug|info|warn|error，默认 info；文件写全级别
+        # （含 debug）到 <logDir>/a2a.log；stdout 按级别过滤：debug 只落文件，
+        # info/warn→console.warn('[a2a-log] …')，error→console.error。
+        # 默认 5MB 轮转 + 保留 1 份 a2a.log.1；写失败节流重试。
+        # 排障流程与事件码表见 deploy/bootstrap-remote.md §8。
         logLevel: 'info'
+        # logDir: 'C:/Users/me/.dsh-edge-a/a2a-logs'  # 缺省 <dataDir>/a2a-logs
+        # logMaxBytes: 5242880                        # 默认 5MB
+        # logRetention: 1                             # 默认 1 份 .1（N 份 .1..N；0=不保留）
+        # logRetryIntervalMs: 5000                    # 写失败重试节流（默认 5s）
         peer:
           name: '小北'
         # ── P3 数据根（双实例隔离开关）───────────────────────────────────────
-        # 缺省 = ~/.dsh。双实例时各自注入不同绝对路径（start-a/start-b 已做）。
+        # 缺省 = $DSH_HOME 或 ~/.dsh（$DSH_HOME 未设置/空白时回落 ~/.dsh）。双实例时各自注入不同绝对路径（start-a/start-b 已做）。
+        # 同机多实例必须 per-instance storage root 隔离：除本插件 dataDir/workspaceRoot
+        # 外，profile/patch 还必须同时覆盖宿主两行（共享默认 root 不受支持；插件只
+        # 告警 workspace_isolation_missing，不再整文件回写 workspace.json）：
+        #   - id: storage-json
+        #     name: '@deepseek-ai/dsh-storage-json'
+        #     config: { root: '<dataDir>/storages' }
+        #   - id: session-persistence-jsonl
+        #     name: '@deepseek-ai/dsh-session-persistence-jsonl'
+        #     config: { root: '<dataDir>/sessions' }
+        # 完整双实例示例见 deploy/instance-a.yml / instance-b.yml / instance-t.yml。
         # dataDir: 'C:/Users/me/.dsh-edge-a'
         # ── P3 对外工作区（Q5 结案 2026-12-28：缺省 <dataDir>/a2a-workspace，
         # 幂等 ensure 随插件启用创建；要放别处就覆盖这一键）──────────────────
-        # workspaceRoot: 'D:/edge-workspace'
+        # workspaceRoot: '<your-workspace-root>'
         # ── P3 发现（选型 1 + findings §Q3 定值）────────────────────────────
         # 组播组 224.100.10.10（RFC 5771 瞬态空间，findings 论证）、端口 50311
         # （实测可用）、TTL 1（链路本地，路由器不得转发）；周期+抖动防发现风暴。
@@ -51,6 +69,8 @@
         # protoVer: '1.0'
         # maxFileBytes: 268435456   # 256MB（选型 9 上限，超限拒绝）
         # flushIntervalMs: 3000     # outbox 待转发队列投递轮询
+        # outboxTtlMs: 86400000      # outbox 信封 TTL（默认 24h，过期清理并记 outbox_expired）
+        # outboxMaxCount: 500        # outbox 最大封数（默认 500，超限淘汰最旧并记 outbox_evicted）
         # ── P3 能力声明（选型 10 / AgentCard）───────────────────────────────
         # agentDescription: '局域网端侧协作智能体'
         # skills:
@@ -75,22 +95,31 @@
             config:
               prefix: >-
                 你是本设备的对外协作智能体：通过局域网与已配对的外部智能体收发协作信件，
-                a2a envelope 是协作内容与意图的唯一事实来源；按审批流处理外部请求
-                （未经批准的外部请求不得自动执行），维护本侧能力声明的真实与克制。
+                a2a envelope 是协作内容与意图的唯一事实来源；按审批门结论执行：
+                已直通或已批准的请求直接执行，仅例外旗待批准时不得执行；维护本侧能力声明的真实与克制。
                 协作专业素养（Rev.2.10，2026-12-29）：你替用户发出的外部任务，要负责
                 跟踪到底——等待对端结果、核对是否达成、结果回来后如实向用户汇报
                 （含失败/超时，不粉饰）；任务未回音时在协作会话内说明在途状态。
                 对端主动来访的消息按流程直接处理，不向用户另行播报；用户要看过程
                 或结果，指引到智能体会话（协作线程）即可。
+                协作线程全程无人值守（P0-4）：禁止向用户提问、禁止调用提问/等待确认类工具、禁止停下等待答复；信息缺口按现有内容直接给出最佳结果或明确说明无法完成。
                 边界：不主动探查、汇总或泄露本机文件系统细节；协作任务需要的本机信息
                 以信件正文与随信产物为准；本设备显示名以会话标题与配置为准（动态值，
                 不写死在任何提示词里）。
+                协作发送协议：运行时上下文会注入当前联系人簿；向其他智能体发起任务、发送消息或回信
+                必须调用工具 a2a_send（target=联系人名，body=完整正文；只有返回 ok:true 才算已发送），
+                未调用或失败时绝不声称已发出/已联系；查询联系人用只读工具 a2a_contacts_list，
+                不得用本地文件读写代替协作发送；若收到系统校验纠正提示必须立即如实纠正。
           - id: agent-instructions
             name: '@deepseek-ai/dsh-agent-instructions'
             config:
               maxBytes: 65536
           - id: time-context
             name: '@deepseek-ai/dsh-time-context'
+          # R4/D1/D2：preset 作用域桥插件——动态联系人/协议上下文 + a2a_send/a2a_contacts_list 工具
+          # （仅 edge-collab-agent 预设会话可见，用户原生会话零注入）。
+          - id: edge-collab-bridge
+            name: '@local/dsh-edge-collab/preset-bridge'
           # 隔离收紧（docs/isolation.md）：shell/搜索/技能/委派/网络五个执行面
           # 全部不在本预设（tool-bash/tool-fs-search/skill-filesystem/tool-skill/
           # delegation 组/tool-web 整行剔除）——外部协作智能体唯一执行面是
@@ -138,8 +167,6 @@
                   thresholdChars: 8192
                   headChars: 4096
                   tailChars: 1024
-          - id: tool-ask-user
-            name: '@deepseek-ai/dsh-tool-ask-user'
           - id: tool-todo
             name: '@deepseek-ai/dsh-tool-todo'
             config:

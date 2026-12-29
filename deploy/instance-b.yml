@@ -1,7 +1,7 @@
 # instance-b.yml — 实例 B 完整 config（start-b.cmd 专用，单 patch 文件零歧义）
 # 数据根独立 = A/B 全部账本隔离；displayName 区分两侧（发现列表/时间线方向行）。
-# ⚠️ dataDir/workspaceRoot 下方为**本机关门验收专用绝对路径**——其他机器必须
-#    改成本机真实路径（或删掉这两行回落缺省 ~/.dsh 语义）再启动。
+# ⚠️ dataDir/workspaceRoot/storage 下方用 <your-data-dir> 占位——启动前必须替换为本机真实
+#    数据根目录（或删掉 dataDir/workspaceRoot 回落缺省 $DSH_HOME 或 ~/.dsh 语义）；模板本身不绑定任何机器路径。
 - insert:
     - id: edge-collab
       name: '@local/dsh-edge-collab'
@@ -9,10 +9,27 @@
         selfName: 'B'
         displayName: '对外智能体-B'
         approvalGate: 'on'
+        # Rev.2.11 例外清单：默认全直通；信封显式带下列任一真值字段才出卡
+        # （与 cordis.patch.yml / patch-fragment.yml 同源）。
+        gateExceptionFlags: ['high_risk_op', 'destructive', 'outside_workspace_data']
+        # 分级日志：debug|info|warn|error，默认 info；缺省 <dataDir>/a2a-logs/a2a.log。
+        logLevel: 'info'
         peer:
           name: '对外智能体-A'
-        dataDir: 'C:/Users/20664/.dsh-edge-b'
-        workspaceRoot: 'C:/Users/20664/.dsh-edge-b/a2a-workspace'
+        dataDir: '<your-data-dir>/.dsh-edge-b'
+        workspaceRoot: '<your-data-dir>/.dsh-edge-b/a2a-workspace'
+    # 同机多实例必须 per-instance storage root 隔离；共享默认 root 不受支持，插件只告警不覆盖
+
+    # 宿主 storage-json / session 存储按实例隔离（审计 #4）：避免共享单例
+    # workspace.json 导致双实例互删 row（详见 instance-a.yml 注释）。
+    - id: storage-json
+      name: '@deepseek-ai/dsh-storage-json'
+      config:
+        root: '<your-data-dir>/.dsh-edge-b/storages'
+    - id: session-persistence-jsonl
+      name: '@deepseek-ai/dsh-session-persistence-jsonl'
+      config:
+        root: '<your-data-dir>/.dsh-edge-b/sessions'
     # 引用 id edge-collab-agent（lib/index.js EDGE_PRESET_ID）；仅被本插件
     # create 的会话引用，用户原生会话走 profile 缺省预设零变化。
     - id: preset-edge-collab
@@ -26,17 +43,31 @@
             config:
               prefix: >-
                 你是本设备的对外协作智能体：通过局域网与已配对的外部智能体收发协作信件，
-                a2a envelope 是协作内容与意图的唯一事实来源；按审批流处理外部请求
-                （未经批准的外部请求不得自动执行），维护本侧能力声明的真实与克制。
+                a2a envelope 是协作内容与意图的唯一事实来源；按审批门结论执行：
+                已直通或已批准的请求直接执行，仅例外旗待批准时不得执行；维护本侧能力声明的真实与克制。
+                协作专业素养（Rev.2.10，2026-12-29）：你替用户发出的外部任务，要负责
+                跟踪到底——等待对端结果、核对是否达成、结果回来后如实向用户汇报
+                （含失败/超时，不粉饰）；任务未回音时在协作会话内说明在途状态。
+                对端主动来访的消息按流程直接处理，不向用户另行播报；用户要看过程
+                或结果，指引到智能体会话（协作线程）即可。
+                协作线程全程无人值守（P0-4）：禁止向用户提问、禁止调用提问/等待确认类工具、禁止停下等待答复；信息缺口按现有内容直接给出最佳结果或明确说明无法完成。
                 边界：不主动探查、汇总或泄露本机文件系统细节；协作任务需要的本机信息
                 以信件正文与随信产物为准；本设备显示名以会话标题与配置为准（动态值，
                 不写死在任何提示词里）。
+                协作发送协议：运行时上下文会注入当前联系人簿；向其他智能体发起任务、发送消息或回信
+                必须调用工具 a2a_send（target=联系人名，body=完整正文；只有返回 ok:true 才算已发送），
+                未调用或失败时绝不声称已发出/已联系；查询联系人用只读工具 a2a_contacts_list，
+                不得用本地文件读写代替协作发送；若收到系统校验纠正提示必须立即如实纠正。
           - id: agent-instructions
             name: '@deepseek-ai/dsh-agent-instructions'
             config:
               maxBytes: 65536
           - id: time-context
             name: '@deepseek-ai/dsh-time-context'
+          # R4/D1/D2：preset 作用域桥插件——动态联系人/协议上下文 + a2a_send/a2a_contacts_list 工具
+          # （仅 edge-collab-agent 预设会话可见，用户原生会话零注入）。
+          - id: edge-collab-bridge
+            name: '@local/dsh-edge-collab/preset-bridge'
           # 隔离收紧（docs/isolation.md）：shell/搜索/技能/委派/网络五个执行面
           # 全部不在本预设（tool-bash/tool-fs-search/skill-filesystem/tool-skill/
           # delegation 组/tool-web 整行剔除）——外部协作智能体唯一执行面是
@@ -84,8 +115,6 @@
                   thresholdChars: 8192
                   headChars: 4096
                   tailChars: 1024
-          - id: tool-ask-user
-            name: '@deepseek-ai/dsh-tool-ask-user'
           - id: tool-todo
             name: '@deepseek-ai/dsh-tool-todo'
             config:

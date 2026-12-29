@@ -2,15 +2,28 @@
   "name": "@local/dsh-edge-collab",
   "version": "0.1.0",
   "private": true,
-  "description": "Edge-side agent collaboration for DeepSeek Harness (specs/002-2 Rev.2.6): a standalone package owning the edge product surface — Atlas mailbox channel + approval gate + UI (contact tree / center timeline / workbench). The legacy a2a-dsh-collab-host / a2a-dsh-collab packages remain untouched and keep owning the sandbox-to-sandbox scenario.",
+  "description": "Edge-side agent collaboration for DeepSeek Harness (specs/002-2 Rev.2.6): a standalone package owning the edge product surface — LAN discovery/pairing, mailbox channel, approval gate, and UI (contact tree / center timeline / workbench). The legacy a2a-dsh-collab-host / a2a-dsh-collab packages remain untouched and keep owning the sandbox-to-sandbox scenario.",
   "type": "module",
   "main": "./lib/index.js",
   "exports": {
     ".": "./lib/index.js",
     "./client": "./lib/client.js",
+    "./preset-bridge": "./lib/preset-bridge.mjs",
     "./typert": "./lib/typert.host.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/",
+    "cordis.patch.yml",
+    "deploy/",
+    "docs/",
+    "package.json"
+  ],
+  "peerDependencies": {
+    "@deepseek-ai/dsh-tools": "*",
+    "@deepseek-ai/dsh-typert-protocol": "*",
+    "zod": "*"
   },
   "engines": {
     "node": ">=20"
