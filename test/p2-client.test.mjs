@@ -748,7 +748,7 @@ test('T2: 新会话中区布局——ThreadComposer 在中区渲染（Rev.2.14�
   assert.ok(compNode, 'ThreadComposer 挂进中区布局')
   assert.equal(compNode.p.deviceId, 'PEER456', 'composer 绑定联系人 deviceId')
   assert.equal(compNode.p.threadKey, 't-new', 'composer 绑定草稿 threadKey（首封信落账键）')
-  assert.match(textsOf(empty).join(' '), /发起新会话 · 小北/, '中区标题=联系人名')
+  assert.match(textsOf(empty).join(' '), /新对话 · 小北/, '中区标题=联系人名（r34 对话语义）')
   assert.match(textsOf(empty).join(' '), /输入第一条消息/, '空态引导首封信')
   let bubbleCount = 0
   const withMsg = ThreadDraftLayout({ ...base, messages: [{ id: 'm1', box: 'SENT', body: '首封信', ts: '2026-12-29T10:00:00Z' }, { id: 'm2', box: 'UNREAD', body: '回复', ts: '2026-12-29T10:01:00Z' }] })
@@ -773,23 +773,18 @@ test('T3: threadSend 调用路径——Enter 发送=threadSend(deviceId,threadKe
   assert.match(failed.error, /local write failed/, '失败原因原样返回（禁静默降级）')
 })
 
-test('T4: 发起新会话 → 中区发起视图挂载（data-a2a-new-thread-view）/切 tab 藏/threadClear 卸载', () => {
+test('T4: 联系人点击（无线程）→ 中区对话视图挂载（data-a2a-new-thread-view）/切 tab 藏/threadClear 卸载（r34 §4A：无人工入口，点联系人即开对话）', () => {
   const { ui, mkEl, bodyKids, ls } = loadClientWithDom()
   const opened = []
   ui.setRightSvc({ openTab: (kind) => opened.push(kind), closeIn: () => true, mounted: { getSnapshot: () => 'sess' }, openTabs: { getSnapshot: () => [] } })
   ui.RP.ready = true
   ui.SB.tab = 'agent'
   ui.SB.listEl = mkEl('div')
-  ls.setItem('a2a-tree-expanded', JSON.stringify(['PEER456']))
   ui.sbRender({ items: [] }, { self: { deviceId: 'SELF' }, contacts: [{ deviceId: 'PEER456', displayName: '小北', relation: 'paired' }] })
-  let trigger = null
-  const findTrigger = (n) => {
-    if (n?.attrs && 'data-a2a-new-thread' in n.attrs) trigger = n
-    for (const c of (n?.children ?? [])) findTrigger(c)
-  }
-  findTrigger(ui.SB.listEl)
-  assert.ok(trigger, '「发起新会话 →」入口在场')
-  trigger.click()
+  const rows = findAllNodes(ui.SB.listEl, (n) => 'data-a2a-contact-row' in (n.attrs ?? {}))
+  assert.equal(rows.length, 1, '单层联系人行在场')
+  assert.equal(findAllNodes(ui.SB.listEl, (n) => 'data-a2a-new-thread' in (n.attrs ?? {})).length, 0, '排他：无人工新会话入口（r34 §4A）')
+  rows[0].click()
   assert.equal(ui.THREAD.deviceId, 'PEER456', '选中联系人')
   assert.equal(ui.THREAD.newThread, true, '标记新会话语境')
   const host = bodyKids.find((c) => 'data-a2a-new-thread-view' in (c.attrs ?? {}))
@@ -843,14 +838,15 @@ test('T6: openResView 无会话且无法开会话——可见 toast 引导，不
   assert.ok(hasToast, 'toast 引导用户先打开会话（不是静默吞）')
 })
 
-test('T7: statusLabelOf 兜底——缺失/未知状态不硬编码排队中；ContactPanel 默认 tab=产物（无 timeline 残留）', () => {
+test('T7: statusLabelOf 兜底——缺失/未知状态不硬编码排队中；ContactPanel 默认 tab=协作（联系人入口 tabHint=详情，r34-D4）', () => {
   const { ui } = loadClientWithDom()
   assert.equal(ui.statusLabelOf({}).label, '未知', '状态缺失→未知（不伪装排队中）')
   assert.equal(ui.statusLabelOf({ status: 'weird' }).label, 'weird', '未知状态词如实展示原值')
   assert.equal(ui.statusLabelOf({ state: 'done' }).label, '已回复', 'state=done 优先')
   assert.equal(ui.statusLabelOf({ status: 'queued' }).label, '排队中', '已知状态不变')
   assert.ok(!SRC.includes("useState('timeline')"), 'ContactPanel 默认 tab 不再停在已撤出的 timeline')
-  assert.ok(SRC.includes("useState('artifacts')"), 'ContactPanel 默认 tab=产物')
+  assert.ok(SRC.includes("THREAD.tabHint === 'detail' ? 'detail' : 'collab'"), '默认 tab=协作；联系人点击入口=详情（D-4 右栏联动）')
+  assert.ok(!SRC.includes("useState('artifacts')"), '排他：旧 artifacts 默认 tab 撤除')
 })
 
 // ── 主机侧适配回归（2026-12-29 host 车道接口变化）──────────────────────────
@@ -964,19 +960,19 @@ test('P2 #8: openQueueRow 路由收口——sessionId 直开中区并清 THREAD/
   assert.ok(!SRC.includes('PANEL_ROUTE'), 'PANEL_ROUTE 死结构已删除')
 })
 
-test('P2 #9: 联系人已有线程时仍常驻「发起新会话」入口', () => {
-  const { ui, mkEl, ls } = loadClientWithDom()
+test('P2 #9-r34: 有线程联系人也=单层一行；线程行与人工入口零残留（§5C-1/8 反转）', () => {
+  const { ui, mkEl } = loadClientWithDom()
   ui.SB.tab = 'agent'
   ui.SB.listEl = mkEl('div')
-  ls.setItem('a2a-tree-expanded', JSON.stringify(['PEER456']))
   ui.sbRender({ items: [{ peerDeviceId: 'PEER456', threadKey: 't-old', subject: '旧线程', status: 'queued', state: 'open', lastAt: '2026-12-29T10:00:00Z' }] }, { self: { deviceId: 'SELF' }, contacts: [{ deviceId: 'PEER456', displayName: '小北', relation: 'paired' }] })
-  const rows = findAllNodes(ui.SB.listEl, (n) => 'data-a2a-session' in (n.attrs ?? {}))
-  const entries = findAllNodes(ui.SB.listEl, (n) => 'data-a2a-new-thread' in (n.attrs ?? {}))
-  assert.equal(rows.length, 1, '已有线程行渲染')
-  assert.equal(entries.length, 1, '已有线程仍渲染「发起新会话」入口（P2 #9）')
+  const contactRows = findAllNodes(ui.SB.listEl, (n) => 'data-a2a-contact-row' in (n.attrs ?? {}))
+  assert.equal(contactRows.length, 1, '联系人恒单层一行（有线程也不膨胀）')
+  assert.equal(findAllNodes(ui.SB.listEl, (n) => 'data-a2a-session' in (n.attrs ?? {})).length, 0, '排他：线程行不可见（§5.0 单层）')
+  assert.equal(findAllNodes(ui.SB.listEl, (n) => 'data-a2a-new-thread' in (n.attrs ?? {})).length, 0, '排他：人工入口不可见（§4A）')
+  assert.ok(findAllNodes(ui.SB.listEl, (n) => 'data-a2a-avatar' in (n.attrs ?? {})).length >= 1, '圆徽在场')
 })
 
-test('P2 #10: 未绑定/ghost 行失败显式 toast+可重试+可发起新会话，不落右栏兜底', async () => {
+test('P2 #10-r34: 未绑定线程打开失败显式 toast+可重试+可开新对话，不落右栏兜底', async () => {
   const { ui, mkEl, bodyKids, ls } = loadClientWithDom()
   const opened = []
   ui.setRightSvc({ openTab: () => { }, closeIn: () => true, mounted: { getSnapshot: () => 'sess' }, openTabs: { getSnapshot: () => [] } })
@@ -988,8 +984,8 @@ test('P2 #10: 未绑定/ghost 行失败显式 toast+可重试+可发起新会话
   let n = 0
   ui.SB.call = (m) => { n += 1; assert.equal(m, 'ensureThreadSession'); return Promise.resolve(null) }
   ui.sbRender({ items: [{ peerDeviceId: 'PEER456', threadKey: 't-g', subject: '旧线程', status: 'queued', state: 'open', initiatorSource: 'ledger-only' }] }, { self: { deviceId: 'SELF' }, contacts: [{ deviceId: 'PEER456', displayName: '小北', relation: 'paired' }] })
-  const row = findAllNodes(ui.SB.listEl, (x) => 'data-a2a-ghost' in (x.attrs ?? {}))[0]
-  assert.ok(row, 'ghost 行在')
+  const row = findAllNodes(ui.SB.listEl, (x) => 'data-a2a-contact-row' in (x.attrs ?? {}))[0]
+  assert.ok(row, '联系人行在（ghost 概念已随线程行撤除，r34）')
   row.click()
   await new Promise((r) => setTimeout(r, 10))
   assert.equal(n, 1, 'ghost 行也走 ensureThreadSession（不再静默）')
@@ -998,7 +994,7 @@ test('P2 #10: 未绑定/ghost 行失败显式 toast+可重试+可发起新会话
   const toasts = bodyKids.filter((c) => 'data-a2a-toasts' in (c.attrs ?? {})).flatMap((h) => h.children)
   const toast = toasts.find((x) => 'data-a2a-toast' in (x.attrs ?? {}))
   assert.ok(toast, '失败显式 toast')
-  assert.match(toast.textContent, /该线程尚未建立中区会话/)
+  assert.match(toast.textContent, /该线程尚未建立中区会话——可重试，或回联系人列表点开重开对话/)
   const actions = toast.children.map((b) => b.attrs?.['data-a2a-toast-action'])
   assert.ok(actions.includes('重试'), 'toast 带重试动作')
   assert.ok(actions.includes('发起新会话'), 'toast 带发起新会话引导')
@@ -1831,7 +1827,7 @@ test('L4: 源码静态面——无裸 console.warn(\'[a2a]\') 残留，关键失
   for (const code of [
     'ui_thread_send_failed', 'ui_draft_mount_failed', 'ui_draft_mount_skipped',
     'ui_pin_failed', 'ui_entry_row_absent', 'ui_open_session_failed',
-    'ui_ensure_thread_failed', 'ui_workspace_row_absent', 'ui_contact_children_render_failed',
+    'ui_ensure_thread_failed', 'ui_workspace_row_absent',
     'ui_right_tab_inject_timeout', 'ui_right_tab_open_failed', 'ui_approval_decide_failed',
     'ui_queue_refresh_failed',
     'ui_tab_register_failed', 'ui_tab_body_register_failed', 'ui_right_tab_inject_unavailable',

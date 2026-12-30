@@ -156,6 +156,24 @@ test('TYPERT 对账：所有 endpoint result 对 host 真实返回可 parse；�
     const moved = validateResult('markThreadRead', await svc.markThreadRead(DEV_B, ''))
     assert.equal(moved.moved, 1, '未读来信归档 moved=1')
 
+    // ⑦ r34-P2/P4 身份与设置面（详情聚合/备注/改名/收尾窗口设置）
+    validateParams('contactDetail', [DEV_B])
+    const cd = validateResult('contactDetail', await svc.contactDetail(DEV_B))
+    assert.equal(cd.available, true, '种过联系人的设备详情可用')
+    validateParams('setContactRemark', [DEV_B, '小北'])
+    const rm = validateResult('setContactRemark', await svc.setContactRemark(DEV_B, '小北'))
+    assert.equal(rm.ok, true, '备注写入 ok')
+    const cd2 = validateResult('contactDetail', await svc.contactDetail(DEV_B))
+    assert.equal(cd2.remark, '小北', '详情读回备注')
+    validateParams('setSelfDisplayName', ['对外名甲'])
+    const rn = validateResult('setSelfDisplayName', await svc.setSelfDisplayName('对外名甲'))
+    assert.equal(rn.effective, '对外名甲', '改名生效名返回')
+    validateParams('setQuietCloseMinutes', [10])
+    const qc = validateResult('setQuietCloseMinutes', await svc.setQuietCloseMinutes(10))
+    assert.equal(qc.ok, true)
+    assert.equal(qc.quietCloseMs, 600_000, '分钟→秒换算')
+    validateResult('setQuietCloseMinutes', await svc.setQuietCloseMinutes(0.5))
+
     assert.deepEqual([...inv.keys()].sort(), [...seen].sort(), 'manifest 每个 endpoint 均已做过 result schema.parse')
   } finally {
     try { await plugin.stop() } catch { /* best-effort */ }

@@ -482,6 +482,31 @@ off = 审批闸旁路：一切 peer 信件不再出卡停靠（含例外旗信�
    - 审批结论异常：`approval_decided` 后 nudge 侧无 `approval_verdict_injected` 而出现 `approval_verdict_stale`(approvalStatus/reason，信封归档/退回未读) → 卡状态与账本不一致或未批准。
    - 线程收口：`lifecycle_watch` → `lifecycle_deferred_busy`（若延后）→ `thread_closed`(state/reasonCode/outcome?/approvalId?；审批拒绝侧无本地行看 `hadLocalRow=false` + note `no_local_thread`) → `terminal_annotation`(envelopeId=term-…) → 发送侧 `dispatch_attempt`/`peer_ack` → 对端 `thread_terminal_annotation`。对端收到标注但同线程仍有未消费信 → `terminal_annotation_deferred`(count)，清完后再收口。
    - 收口缺回报：user-initiated 线程收口出现 `thread_closed_without_report`(via/reasonCode) 说明全程无 `reply_received`/`pinned_report`；终态线程回信走 `terminal_report_delivered`（已回报置顶，`nudge_skipped` reason=`thread_terminal_report_only`）或 `reply_dropped_terminal`(origin，无回报通道)。快轮询发现新信/标注可看 `inbox_wake`(reason=inbound_watch/terminal_annotation_watch)。
+
+## 9. 版本升级（从 GitHub 重装，r34 起，2026-12-30）
+
+### 9.1 升级步骤（对端机）
+
+1. **插件页重装 GitHub 地址**：打开 Desktop 侧栏「插件」页 →「添加插件」→ 输入 `https://github.com/user-Dorian/dsh-edge-collab`（分支 `main`，仓库根=插件根；覆盖安装同一路径，Desktop 自动落 profile 依赖并写 `dsh.profile.bundles`）。装前请对端先把本文件旧版步骤装过的本地路径条目移除（同一 bundle 名重复安装=覆盖，不产生双实例）。
+2. **重启 Desktop**：desktop profile 虽有 `patchReload: live` 热生效，但 r34 涉及账本 schema 迁移（contacts v1→v2 / threads v2→v3，首写自动 `.bak` 备份）与 RPC manifest 变更，**必须完整重启**（退出 Desktop 进程再启动，不要只刷新窗口）。
+3. **批 UAC**：重启后插件防火墙自动配置若弹一次 UAC 提权（`netsh` 添加入站规则），点批准；取消则按 §4.2 手动放行（日志 `firewall_rule_missing` 带 `needsAdmin` 即此因）。
+
+### 9.2 版本兼容说明（单侧升级可跑）
+
+- **发现/配对不受影响**：announce protoVer 冻结，新旧版本互相发现、配对、互发信件全程正常。
+- **单侧新版（对端旧版）**：对端旧版不发送 `a2a_done` → 新版线程由 per-peer 兜底静默收尾（默认 600s；若配置显式回填 90s 则旧行为），线程照常收口，只是不提前；旧对端收到新版 `agent_done` 终态标注时按既有 done 语义收口（reasonCode 仅新增枚举、只作展示），不崩。
+- **账本自动迁移，无需手工操作**：contacts v1→v2、threads v2→v3 双格式读，升级后首次写入自动落 `.bak-<ts>` 备份；回滚=还原备份文件（迁移三律，spec §7）。
+
+### 9.3 升级后核验清单
+
+| # | 核验项 | 方法/判据 |
+|---|---|---|
+| 1 | 发现绑定成功 | 日志（`<dataDir>/a2a-logs/a2a.log`）grep `"code":"discovery_bind_ok"`——`ifaceIp` 应为物理网卡 IP（非 `198.18.*`/`169.254.*`）；TUN 代理场景见 §4.1 排除规则 |
+| 2 | 联系人列表互见 | 双端侧栏「智能体联系人」tab 各见对方 1 行，在线圆点绿（对端在 12s 内有宣告）；互发一条测试信件：气泡正文完整、无裸 ` ```a2a ` JSON、调度词折叠为「调度记录 N 条」 |
+| 3 | （仅新版侧）r34 UI 面 | 右栏 3 tab=协作/详情/审批·审计；详情 tab 四分区（基础/设备与网络/连接记录/在线状态）有值；资源中心→设置区「对外协作最长静默收尾时间（分钟）」默认 10、可改即生效 |
+| 4 | （双侧均已升级时）自主收尾 | 任务完成后日志出现 `thread_done` 且 `reasonCode=agent_done` 成对（双侧）；单侧新版时对端侧仍走 `quiet_close_fallback` 属预期（§9.2） |
+
+核验不过先按 §8.3 逐跳定位；仍不过回滚：插件页移除后重装上一版（或还原 §9.2 所述 `.bak` 账本备份），发现/配对数据不受升级影响。
    - 置顶/用户会话无 a2a 块：`turn_end` → `a2a_block_missing`(sessionId/rpcId/turnKey/reason/claimed) → `send_skipped`；若模型自然语言声称已发，可在 `turn_end` 的 `turnId/rpcId/turnKey` 与前后 `nudge_admitted`/`a2a_send_tool`/`peer_ack` 间发现缺跳。回合 `turn_dispatch` 按 status 定位：duplicate_skipped=15s 同文本去重、tool_sent_skip=本回合已由 a2a_send 工具出站、force_none_skip=线程 force-None、failed/dispatch_threw=异常。
 4. 一条任务全链示例（精简，按时间序）：
    ```

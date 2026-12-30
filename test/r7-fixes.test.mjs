@@ -154,8 +154,9 @@ test('R7#1①: 同拍回信与终态标注 → 回信先 nudge/pinned_report，�
     assert.ok(!ev.some((e) => e.code === 'thread_terminal_skip' && e.threadId === 't-r7-reply'), '回信不得被 thread_terminal_skip 归档')
     const replySettled = ev.find((e) => e.code === 'envelope_settled' && e.envelopeId === 'm-r7-reply-1')
     assert.ok(replySettled && replySettled.reason !== 'terminal_thread', '回信按 nudge_consumed 归档而非 terminal_thread')
-    const closed = ev.find((e) => e.code === 'thread_closed' && e.threadId === 't-r7-reply' && e.reasonCode === 'terminal_annotation')
-    assert.ok(closed && closed.state === 'done', '之后线程按标注关闭 done')
+    // r34-F3：标注道 reasonCode 透传对端真实 code（本例=quiet_close），不再硬码
+    const closed = ev.find((e) => e.code === 'thread_closed' && e.threadId === 't-r7-reply' && e.reasonCode === 'quiet_close')
+    assert.ok(closed && closed.state === 'done', '之后线程按标注关闭 done（reasonCode=对端真实 code）')
     const annEv = ev.find((e) => e.code === 'thread_terminal_annotation' && e.threadId === 't-r7-reply')
     assert.ok(annEv && annEv.state === 'done', '终态标注已应用')
     const iAdmit = ev.findIndex((e) => e.code === 'nudge_admitted' && e.threadId === 't-r7-reply')

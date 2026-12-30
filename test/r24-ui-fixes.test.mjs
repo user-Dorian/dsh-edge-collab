@@ -202,7 +202,7 @@ test('r24 SB-4: 入口 glyph=16×16 stroke currentColor + shape 级显式 stroke
 test('r24 SB-5: 树行 meta 间距走自有标记（零宿主 hash 前缀选择器）', () => {
   assert.ok(SRC.includes('[data-a2a-contact] [data-a2a-row-meta]{margin-left:6px}'), 'CSS：自有标记 span 间距规则')
   assert.ok(SRC.includes('[data-a2a-contact] .a2a-badge{margin-left:6px}'), 'CSS：徽标间距规则')
-  assert.ok(SRC.includes("agg.setAttribute('data-a2a-row-meta', '')"), 'renderRow：N 会话 span 打自有标记')
+  assert.ok(!SRC.includes("data-a2a-row-meta', ''"), 'r34：N 会话 meta span 随单层化撤除（CSS 规则保留为无害残则）')
   // 兼容性硬约束：SB-5 新增两条规则零宿主 hash 前缀
   const cssBlock = '[data-a2a-contact] .a2a-badge{margin-left:6px}\n[data-a2a-contact] [data-a2a-row-meta]{margin-left:6px}'
   assert.ok(!/(hHd-Xa_|bJOniG_|OpoS0a_|YDXeBa_|bhn1Oq_|uV2eYG_|Sixlwa_|xzv4MW_|_7KE1Ra_|HFUGHq_|THMRvG_)/.test(cssBlock), '新增间距规则选择器零宿主前缀')

@@ -243,7 +243,7 @@ const findAllBy = (root, pred, out = []) => {
   for (const c of (root?.children ?? [])) findAllBy(c, pred, out)
   return out
 }
-test('r26 H6[mount-dock]: 无宿主底部容器 → 自绘 dock 钉底装载（行+菜单四项，幂等不重复）', () => {
+test('r26 H6[mount-dock]-r34: 无宿主底部容器 → 自绘 dock 钉底装载（行+菜单五项，幂等不重复）', () => {
   const { ui } = loadIsolated('bJOniG')
   const aside = mkNode('div')
   aside.className = 'bJOniG_root bJOniG_quietBars'
@@ -263,7 +263,7 @@ test('r26 H6[mount-dock]: 无宿主底部容器 → 自绘 dock 钉底装载（�
   const menu = dock.children.find((c) => String(c.className).includes('a2a-res-menu'))
   assert.ok(menu, '菜单在 dock 内')
   const items = findAllBy(menu, (n) => 'data-a2a-res-entry' in n.attrs)
-  assert.equal(items.length, 4, '四菜单项（发现/能力声明/对外工作区/记忆与知识库）')
+  assert.equal(items.length, 5, '五菜单项（发现/能力声明/协作设置/对外工作区/记忆与知识库；r34 +协作设置）')
   // 幂等：重复挂载不产生第二行
   assert.equal(ui.mountResBottomEntry(aside), true, '重复挂载返回成功')
   assert.equal(findAllBy(aside, (n) => 'data-a2a-res-row' in n.attrs).length, 1, '入口行恒一（幂等）')

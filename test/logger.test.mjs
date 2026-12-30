@@ -700,7 +700,7 @@ test('LOG-INDEX: 正常来信 nudge → gate_summary/nudge_admitted/contact_dige
 })
 
 test('LOG-INDEX: 生命周期收口 thread_closed/thread_done/terminal_annotation 带 reasonCode；row guard 结构化字段', async () => {
-  const { plugin, home, logDir } = makePlugin()
+  const { plugin, home, logDir } = makePlugin({ quietCloseMs: 90_000 })
   try {
     const st = JSON.parse(readFileSync(join(home, '.dsh', 'a2a-state.json'), 'utf8'))
     st.selfDeviceId = DEV_A

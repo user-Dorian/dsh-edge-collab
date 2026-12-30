@@ -824,7 +824,8 @@ function lifecycleStub(plugin, created, prompts, renames = []) {
 test('P0-1: 生命周期串通——发信 arm → 回执清 outstanding+计轮 → 静默收口 done（队列不再永挂 queued）', async () => {
   makeHome()
   const DEV_B = 'dev-bbbbbbbbbbbbbbbbbbbbbbbb'
-  const cfg = { edgeServices: false, selfName: 'A', workspaceRoot: join(process.env.USERPROFILE, 'ws'), approvalGate: 'off' }
+  // r34：默认窗 600s（spec 003 §4）；taskTtlMs 抬到 1h 让 quiet_close 先于 TTL 兜底命中
+  const cfg = { edgeServices: false, selfName: 'A', workspaceRoot: join(process.env.USERPROFILE, 'ws'), approvalGate: 'off', taskTtlMs: 3_600_000 }
   const plugin = new A2AEdgeCollabPlugin({ inject: () => {} }, cfg)
   const svc = new A2AContactsService({ inject: () => {} }, cfg, plugin)
   plugin.workspaceRegistry = { list: () => [{ id: 'ws-1', title: '对外工作区', path: join(process.env.USERPROFILE, 'ws') }], archivedSessionIds: [] }
@@ -862,8 +863,8 @@ test('P0-1: 生命周期串通——发信 arm → 回执清 outstanding+计轮 
     assert.equal(Object.keys(queuedOut).length, 1, '送达前 outbox 仍有 t-life 待发信封')
     for (const [name, env] of Object.entries(queuedOut)) plugin.markOutboundDelivered(env, name)
     assert.equal(Object.keys(jsonIn(d(join('a2a-data', 'outbox')))).length, 0, 'ack 后 outbox 清空')
-    // 静默收口：90s 后 pollThreadLifecycle → done
-    const res = await plugin.pollThreadLifecycle(Date.now() + 90_001)
+    // 静默收口：spec 003 §4 默认窗 600s（cfg 未配 quietCloseMs；r34 用户裁定自主收尾）
+    const res = await plugin.pollThreadLifecycle(Date.now() + 600_001)
     assert.equal(res.closed, 1)
     led = threadsLedger().threads
     assert.equal(led['t-life'].state, 'done', '静默收口 state=done 持久化')
@@ -1086,7 +1087,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 test('#1/#3: 本侧回合在途/线程会话 running 时不得静默收口；收口发终态标注恰好一次', async () => {
   makeHome()
   const DEV_B = 'dev-bbbbbbbbbbbbbbbbbbbbbbbb'
-  const cfg = { edgeServices: false, selfName: 'A', workspaceRoot: join(process.env.USERPROFILE, 'ws'), approvalGate: 'off' }
+  const cfg = { edgeServices: false, selfName: 'A', workspaceRoot: join(process.env.USERPROFILE, 'ws'), approvalGate: 'off', quietCloseMs: 90_000 }
   const plugin = new A2AEdgeCollabPlugin({ inject: () => {} }, cfg)
   const svc = new A2AContactsService({ inject: () => {} }, cfg, plugin)
   plugin.workspaceRegistry = { list: () => [{ id: 'ws-1', title: '对外工作区', path: join(process.env.USERPROFILE, 'ws') }], archivedSessionIds: [] }
@@ -1439,7 +1440,7 @@ test('#18: 工作区 row 改名后仍按 path 命中（guard/ensureThreadSession
 test('D2/P2-12: peer-initiated 线程回信不挂 outstanding → 静默收口 done；self-initiated 仍 arm', async () => {
   makeHome()
   const DEV_B = 'dev-bbbbbbbbbbbbbbbbbbbbbbbb'
-  const cfg = { edgeServices: false, selfName: 'A', workspaceRoot: join(process.env.USERPROFILE, 'ws'), approvalGate: 'off' }
+  const cfg = { edgeServices: false, selfName: 'A', workspaceRoot: join(process.env.USERPROFILE, 'ws'), approvalGate: 'off', quietCloseMs: 90_000 }
   const plugin = new A2AEdgeCollabPlugin({ inject: () => {} }, cfg)
   const svc = new A2AContactsService({ inject: () => {} }, cfg, plugin)
   plugin.workspaceRegistry = { list: () => [{ id: 'ws-1', title: '对外工作区', path: join(process.env.USERPROFILE, 'ws') }], archivedSessionIds: [] }
@@ -1627,7 +1628,7 @@ test('D3/R3: guard 检测持久化 workspace.json 缺失但绝不整文件回写
 test('R3: pending 审批卡阻塞 quiet-close；卡决/过期后按规则收口', async () => {
   makeHome()
   const DEV_B = 'dev-bbbbbbbbbbbbbbbbbbbbbbbb'
-  const cfg = { edgeServices: false, selfName: 'A', workspaceRoot: join(process.env.USERPROFILE, 'ws'), approvalGate: 'off' }
+  const cfg = { edgeServices: false, selfName: 'A', workspaceRoot: join(process.env.USERPROFILE, 'ws'), approvalGate: 'off', quietCloseMs: 90_000 }
   const plugin = new A2AEdgeCollabPlugin({ inject: () => {} }, cfg)
   try {
     const oldIso = new Date(Date.now() - 140_000).toISOString()

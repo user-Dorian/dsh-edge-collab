@@ -48,21 +48,16 @@ test('r25 SB-6[unavail]: 数据面故障拍 → 同卡片承载「暂不可用�
 })
 
 // ═══════════════ SB-7：发起新会话行 + 陈旧帧尾注（DOM 实渲染断言）═══════════════
-test('r25 SB-7: 发起新会话行=自有类（入口/点击语义不变）；陈旧帧尾注=自有类', () => {
-  const { ui, mkEl, ls } = loadIsolated('bJOniG')
+test('r25 SB-7-r34: 陈旧帧尾注=自有类；发起新会话行随 §4A 撤除（排他）', () => {
+  const { ui, mkEl } = loadIsolated('bJOniG')
   ui.SB.tab = 'agent'
   ui.SB.listEl = mkEl('div')
-  ls.setItem('a2a-tree-expanded', JSON.stringify(['PEER456']))
   ui.sbRender(
     { items: [{ peerDeviceId: 'PEER456', threadKey: 't-old', subject: '旧线程', status: 'queued', state: 'open', lastAt: '2026-12-29T10:00:00Z' }] },
     { self: { deviceId: 'SELF' }, contacts: [{ deviceId: 'PEER456', displayName: '小北', relation: 'paired' }] },
     true,
   )
-  const entries = findNodes(ui.SB.listEl, (n) => 'data-a2a-new-thread' in (n.attrs ?? {}))
-  assert.equal(entries.length, 1, '发起新会话入口在场（P2 #9 语义不变）')
-  assert.equal(String(entries[0].className), 'a2a-newthread-entry', '入口行=自有类（裸 hash 死类不回归）')
-  assert.equal(entries[0].textContent, '发起新会话 →', '入口文案不变')
-  assert.ok(!HASH_PREFIX.test(String(entries[0].className)), '入口行类零宿主 hash')
+  assert.equal(findNodes(ui.SB.listEl, (n) => 'data-a2a-new-thread' in (n.attrs ?? {})).length, 0, '排他：发起新会话入口撤除（r34 §4A）')
   const notes = findNodes(ui.SB.listEl, (n) => String(n.className) === 'a2a-stale-note')
   assert.equal(notes.length, 1, '陈旧帧尾注在场（a2a-stale-note）')
   assert.equal(notes[0].textContent, '联系人状态暂时不可用——自动重试中。', '尾注文案不变')
@@ -107,8 +102,8 @@ const cssRule = (sel) => {
 }
 for (const [name, sel, need] of [
   ['空态卡片', '.a2a-sb-empty', ['padding:16px', 'line-height:1.5', 'font-size:12px', 'text-align:center', 'word-break:break-word', 'border-radius:10px', 'box-sizing:border-box', 'color:var(--dsw-alias-label-caption', 'rgba(128,128,138']],
-  ['发起新会话行', '.a2a-newthread-entry', ['width:100%', 'cursor:pointer', 'padding-left:calc(var(--dsh-workspace-indent', 'color:var(--dsw-alias-state-business-primary']],
-  ['发起新会话行 hover', '.a2a-newthread-entry:hover', ['background:var(--dsw-alias-interactive-bg-hover']],
+  ['联系人圆徽', '.a2a-avatar', ['border-radius:50%', 'font-weight:600', 'color:var(--dsw-alias-label-primary-inverted', 'background:var(--dsw-alias-state-business-primary']],
+  ['在线圆点', '.a2a-dot', ['border-radius:50%']],
   ['陈旧尾注', '.a2a-stale-note', ['font-size:11px', 'text-align:center', 'border-top:.5px solid var(--dsw-alias-border-l3)']],
   ['底部入口行', '.a2a-res-row', ['width:100%', 'min-height:30px', 'border-radius:8px', 'text-align:left', 'color:var(--dsw-alias-label-secondary']],
   ['底部入口行 hover', '.a2a-res-row:hover', ['background:var(--dsw-alias-interactive-bg-hover', 'color:var(--dsw-alias-label-primary']],
