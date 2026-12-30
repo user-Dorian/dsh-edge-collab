@@ -2260,3 +2260,41 @@ test('R19-4c: 旧 host 兜底 UI 默认不启用——有 sidebarRight 时既有
   assert.equal(ui.FB.enabled, false, '兜底 UI 未启用')
   assert.ok(!ui.RP.fallbackUi, 'RP.fallbackUi 未置位')
 })
+
+// ── r22 收起态窄轨（Desktop 2.0.18 真机实证 2026-12-30）────────────────
+// 宿主收起态 class = <hash>_collapsed（CLI=hHd-Xa / Desktop 2.0.18=bJOniG）。
+// 旧规则写死 .hHd-Xa_collapsed → 跨版本死规则：2.0.18 rail 里插件 tab 条文字
+// 竖排残留（c2 实拍）、agentview fixed 覆盖层浮到主内容上（b1 实拍）、入口行
+// title 残 12px「复」字残条（t6 实拍）。回归口径：全部收起态规则必须后缀匹配
+// （[class*="_collapsed"]），禁止任何写死版本 hash 的收起态选择器回潮。
+test('R22-C1: 收起态规则一律后缀匹配——禁止写死版本 hash 的收起态选择器（跨版本死规则回潮=红）', () => {
+  const ruleLines = SRC.split('\n').filter((l) => l.includes('_collapsed') && l.includes('{'))
+  assert.ok(ruleLines.length >= 7, `收起态规则应有 ≥7 条（tabs/agentview/res×2/入口×3），实得 ${ruleLines.length}`)
+  for (const line of ruleLines) {
+    assert.ok(line.includes('[class*="_collapsed"]'),
+      `收起态选择器写死版本前缀=跨版本死规则回潮：${line.trim().slice(0, 90)}`)
+  }
+})
+
+test('R22-C2: 收起态四组规则逐条在案——tab 条藏 / agentview 覆盖层藏（源序在 data-open 规则后）/ 入口行纯图标 / res 菜单 label 藏', () => {
+  // ① tab 条整条藏（Rev.2.5m 口径：窄轨无 tab 概念）
+  assert.ok(SRC.includes('[class*="_collapsed"] .a2a-tabs{display:none}'), 'tab 条收起态整条藏')
+  // ② agentview fixed 覆盖层随收起整层藏；必须排在 [data-open="1"] 展开规则之后
+  //    （同特异性按源序取胜——排前面会被展开规则反超，收起态仍浮层）
+  const avOpenIdx = SRC.indexOf('.a2a-agentview[data-open="1"]{display:flex}')
+  const avCollapsedIdx = SRC.indexOf('[class*="_collapsed"] [data-a2a-agentview]{display:none}')
+  assert.ok(avOpenIdx > 0, 'agentview 展开规则在案')
+  assert.ok(avCollapsedIdx > avOpenIdx, 'agentview 收起规则必须在展开规则之后（源序特异性）')
+  // ③ 入口行收起=纯图标：居中 + title/badge 藏（宿主收起态规则不覆盖我方合成行）
+  assert.ok(SRC.includes('[class*="_collapsed"] [data-a2a-edge-entry]{justify-content:center;padding-left:0;padding-right:0}'), '入口行收起居中')
+  assert.ok(SRC.includes('[class*="_collapsed"] [data-a2a-edge-entry] [class*="_panelTitle"]{display:none}'), '入口 title 收起藏')
+  assert.ok(SRC.includes('[class*="_collapsed"] [data-a2a-edge-entry] .a2a-badge{display:none}'), '入口 badge 收起藏')
+  // ④ 资源中心行收起=单图标：label 藏 + 按钮居中
+  assert.ok(SRC.includes('[class*="_collapsed"] [data-a2a-res-menu] .a2a-res-menu-label{display:none}'), 'res 菜单 label 收起藏')
+  assert.ok(SRC.includes('[class*="_collapsed"] [data-a2a-res-menu]{justify-content:center;padding-left:0;padding-right:0}'), 'res 菜单按钮收起居中')
+})
+
+test('R22-C3: regionArea 探测后缀化——closest 写死 hHd-Xa_regionArea 回潮=红（2.0.18 上必回退 parentElement）', () => {
+  assert.ok(!SRC.includes(".closest('.hHd-Xa_regionArea')"), '禁止 closest 写死 hHd-Xa_regionArea')
+  assert.ok(SRC.includes("closest('[class*=\"_regionArea\"]')"), 'regionArea 用后缀探测')
+})
