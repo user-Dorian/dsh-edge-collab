@@ -315,6 +315,8 @@ test('r26 H6[css]: 底部入口行样式——30px 行高/14px 图标/hover 浅�
   assert.ok(collapsed != null, '收起态规则在锤')
   assert.ok(collapsed.includes('min-width:36px;min-height:36px'), '收起态 36×36 纯图标')
   assert.ok(collapsed.includes('justify-content:center;padding-left:0;padding-right:0'), '收起态图标居中')
+  assert.ok(collapsed.includes('position:absolute;left:10px;bottom:52px'), 'r30 收起态钉位（真实例实证：宿主 settingsArea 收起态居中溢出 x=-8 会把行带出视口——绝对钉回 rail 列，宿主 更多/账号 对子回归原生排布）')
+  assert.ok(cssRule('[class*="_collapsed"][class*="_railIn"]') != null, 'r30 rail 根定位锚（absolute 包含块=rail root，不依赖宿主居中容器的漂移 x）')
   const dock = cssRule('.a2a-sb-dock')
   assert.ok(dock != null && dock.includes('margin-top:auto') && dock.includes('flex:none'), 'fallback dock margin-top:auto（flex 列下钉底常驻）')
   assert.ok(SRC.includes("sbEl('button', 'a2a-res-row')"), '入口=行式按钮（无框裸按钮位撤除）')

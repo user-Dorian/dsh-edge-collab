@@ -85,6 +85,8 @@ test('TYPERT 对账：所有 endpoint result 对 host 真实返回可 parse；�
     validateResult('ping', await svc.ping())
     validateResult('uiConfig', await svc.uiConfig())
     validateResult('edgeSession', await svc.edgeSession())
+    // r30：preset 兜底查询（registry 不可用的裸 ctx → {available:false, fallback:null}）
+    validateResult('presetFallback', await svc.presetFallback())
     // 审计 #9：workspaceId 从 registry 真值派生（不再读死键恒 null）
     plugin.workspaceRegistry = { list: () => [{ id: 'ws-typert-1', title: '对外工作区', path: plugin.workspaceRoot }], archivedSessionIds: [] }
     const es2 = validateResult('edgeSession', await svc.edgeSession())
