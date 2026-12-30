@@ -45,6 +45,7 @@ git clone https://github.com/user-Dorian/dsh-edge-collab.git
 - **预设注册**：运行时探测宿主能力自适应注册 `edge-collab-agent` 预设（新宿主 API 注册，旧 Desktop 2.0.4 文件式落盘）。
 - **防火墙自动配置**（Windows）：首次启动自动补一条入站放行规则，弹一次 UAC 提权确认；`DSH_EDGE_FIREWALL_AUTO=0` 环境变量或配置 `firewallAutoConfig: false` 可关闭。
 - **发现广播**：UDP 组播 `224.100.10.10:50311`（TTL=1，不出路由器），同网段设备互相可见。
+- **工作区语义**：对外工作区专用（新建普通会话自动落默认工作区，绝不进对外工作区）；内部会话可用只读工具 `a2a_edge_workspace_info` 知晓其位置与用法（详见 [docs/isolation.md](docs/isolation.md)）。
 
 ## 配对与使用（快速指引）
 

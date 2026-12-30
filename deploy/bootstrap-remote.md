@@ -142,6 +142,14 @@ dsh --profile web --host 127.0.0.1 --port 18971 --no-open
 
 > 真机验证点（另派独立验证）：① 旧 Desktop 2.0.4 首次启动 `host_capabilities.presetMode=file`、`$DSH_HOME/.agent-presets/edge-collab-agent/` 两文件落盘且 `presetOk=true`（profile node_modules 需可解析 `@local/dsh-edge-collab` 与 `@deepseek-ai/*`）；② 新宿主 `presetMode=register` 且首条 create 不报 Unknown preset；③ 旧 Desktop 兜底面板：资源中心「发现」配对、对端批准/拒绝配对卡（含指纹）、例外审批卡点击完成、徽标可见；④ Desktop 2.0.18 / NEXT 多 hash 前缀入口行在冷启动/刷新后出现，点击进 pinned edge 会话；⑤ Desktop NEXT 0.3.0-rc.3 全链。未真机前以上格为单测过/真机待复验。
 
+### 3.3 工作区语义（2026-12-30 用户裁定：对外工作区专用）
+
+对外工作区（a2a-workspace，缺省 `<DSH_HOME>/a2a-workspace`，`workspaceRoot` 可配）**专用**——只允许 edge-collab 会话（置顶对外会话 + 协作线程）使用：
+
+- **新建会话不落对外工作区**：宿主「新建会话」原生目标是「当前/最近工作区」；用户停在 edge 会话时点新建会把标准会话建进对外工作区（且该路径 create 失败=「新建会话失败」toast 的根因）。插件 client 在 `uiWorkspace` 服务上拦截 `startSession`（`lib/client.js` `armNewSessionGuard`）：仅当目标是对外工作区时改写为显式非对外工作区 id（宿主 recent 语义选默认工作区），其余情形零干预。日志事件 `ui_new_session_redirect`（改写）/`ui_new_session_no_default`（全是对外工作区可落，放行+warn）/`ui_new_session_guard_unarmed`（宿主服务未就绪，守卫未装上）。排障看到「新建会话失败」先查这三条与宿主 workspace registry 是否就绪。
+- **内部智能体知晓对外工作区**：全局只读工具 `a2a_edge_workspace_info`（所有会话可见，非 preset 作用域）返回对外工作区绝对路径、用途说明、使用守则（协作在途产物勿删改；交换文件放本目录并在协作会话说明；普通任务用默认工作区）、可选 `list:true` 只读列顶层条目（硬上限 200）。注册/释放日志事件 `workspace_info_tool`（registered/no_service/register_failed）；查询打点 `workspace_info_query`（debug）。工具缺席（宿主无 tools 服务）= 如实缺席，不影响协作主链。
+- 语义全文与隔离影响面见 [docs/isolation.md §1.5](../docs/isolation.md)。
+
 ## 4. 防火墙放行（发现不通时先查这里）
 
 ### 4.1 首次启动自动配置（Windows，2026-12-30）

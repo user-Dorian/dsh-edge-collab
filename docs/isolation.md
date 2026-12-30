@@ -115,12 +115,53 @@ shell、宿主搜索、技能加载、子智能体派生、网络抓取五个执
   申报），写面仍被 fs-sandbox fence 锁死在对外工作区+临时目录——围栏是唯一强制，
   审批门只做例外裁决与知情可视化。M1/E8 noReply 收窄与绝对发起者对账拦截随默认
   直通退役（对端伪造线程归属在围栏内已无可窃取面；例外旗仍硬拦）。
-- 插件**模型工具面收敛**（D1/D2，2026-12-29 第 4 轮修复）：全局插件仍不注册工具
-  （`lib/index.js` 无 `tools.register`）；仅在 `edge-collab-agent` 预设作用域经
-  `lib/preset-bridge.mjs` 注册两件受控工具——`a2a_send`（参数 target/body/可选
-  subject/no_reply/例外旗；执行走 `dispatchParsedSend` 同一信封装配/去重/生命周期/
-  日志链，只写本插件 SENT+outbox 信封文件）与 `a2a_contacts_list`（只读联系人簿 +
-  信任态）。二者不暴露任意文件路径/shell/网络；用户原生会话不可见。
+- 插件**模型工具面收敛**（D1/D2，2026-12-29 第 4 轮修复；2026-12-30 工作区新语义
+  修订一处）：全局插件原本零 `tools.register`；工作区新语义后新增唯一例外——全局
+  只读信息工具 `a2a_edge_workspace_info`（见 §1.5，无 shell/网络/写面，语义=内部
+  会话知情）。预设作用域工具面不变：`edge-collab-agent` 经 `lib/preset-bridge.mjs`
+  注册两件受控工具——`a2a_send`（参数 target/body/可选 subject/no_reply/例外旗；
+  执行走 `dispatchParsedSend` 同一信封装配/去重/生命周期/日志链，只写本插件
+  SENT+outbox 信封文件）与 `a2a_contacts_list`（只读联系人簿 + 信任态）。
+  二者不暴露任意文件路径/shell/网络；`a2a_edge_workspace_info` 对外部智能体
+  执行面零影响（对端沙箱内预设不含它，见 §1.5 收尾）。
+
+### 1.5 对外工作区专用语义（2026-12-30 用户裁定，工作区新语义）
+
+裁定两点：**A. 新建会话的工作区不准是对外工作区**（专用——只允许 edge-collab
+会话用它）；**B. 内部智能体（用户普通会话）应知晓对外工作区的位置、作用、用法，
+谨慎使用**。
+
+- **A 的落点 = client 侧原生拦截（非覆盖式合成）**：宿主 `uiWorkspace.startSession`
+  的原生目标解析序为 `workspaceId ?? currentWorkspaceId ?? recentWorkspace`
+  （`$DSH/.../@deepseek-ai/dsh-client-ui-workspace/lib/client.js:1500-1532`）——用户在
+  edge 会话（当前工作区=对外工作区）点「新建会话」时 target=对外工作区，标准会话
+  会落进对外工作区（r12 G2/r13 实证），且该路径 create 失败正是「新建会话失败」
+  toast 的来源（`openWorkspaceSession` catch → `createFailed` →
+  `toast.createFailed`「新建会话失败：{message}」，同文件 :1484/:4654/:4836）。
+  插件 client（`lib/client.js`）在 `uiWorkspace` 服务实例上包装 `startSession`
+  （`armNewSessionGuard`；侧栏按钮/快捷键 session.new/工作区浏览器全部经实例属性
+  调用同一方法，一处拦截全覆盖），**仅当宿主将命中的 target 是对外工作区时**改写为
+  显式非对外工作区 id（判定口径：own registry id / path 尾段 `a2a-workspace` /
+  title「对外工作区」，与 `lib/workspace-info.mjs isEdgeWorkspaceRow` 同词）；
+  默认工作区按宿主 recentWorkspace 语义（updatedAt 最新，回退 createdAt）在非对外
+  行里选。其余情形零干预（原生行为原样）；registry 未就绪/只有对外工作区可落时
+  放行并如实 warn（`ui_new_session_no_default`），改写打点
+  `ui_new_session_redirect`。包装不触 `openSession`（入口熄灯/回 edge 语义 r22
+  口径零回归）；改写走原生 API（显式 workspaceId 直传 startSession），不自建会话、
+  不换导航链。**诚实申报**：这是 UI/插件层拦截，非宿主机制强制——宿主无
+  「工作区黑名单」配置位；机制保证仍是 §1.2/§1.3（edge 会话由插件 create 于对外
+  工作区并 cwd 校验，普通会话由本守卫不再路由进去）。
+- **B 的落点 = 全局只读信息工具 `a2a_edge_workspace_info`**（`lib/index.js`
+  defineTool 经宿主 dsh-tools 全局注册，非 preset 作用域；语义真源
+  `lib/workspace-info.mjs`）：返回对外工作区绝对路径（`workspaceRoot` 按
+  home-paths 口径归一，$DSH_HOME 优先）、用途说明、使用守则（协作在途产物勿删改、
+  交换文件放本目录并在协作会话说明、普通任务用默认工作区）、谨慎使用声明；可选
+  `list:true` 只读列目录顶层条目（深度 1、条目硬上限 200、零写入零删除；不可读
+  如实 ok:false）。**该工具只扩内部会话的「知情/读」面**：无 shell/网络/写授权，
+  不改 §1.1 预设剔除面，不改 §1.2 写围栏（外部智能体写边界仍= 对外工作区+临时
+  目录）；对端外部智能体的执行面在本机预设之外（其沙箱内无此工具），隔离不回退。
+  注册/释放在插件构造/stop 成对（`workspace_info_tool` 日志事件；服务缺席=工具
+  缺席，不假装可用）。
 
 ## 2. 提示词层（非强制，模型可违反）
 

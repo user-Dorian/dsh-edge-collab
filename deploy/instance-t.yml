@@ -18,6 +18,9 @@
         logLevel: 'info'
         peer:
           name: '对外智能体-A'
+        # ENV-1：发现互见前提 = announceGroup+announcePort 双端完全一致。本模板
+        # 不覆盖这两键（缺省即一致可互见）；一旦覆盖，A/B(/T) 必须同值，各改各的
+        # = 永远互不见。
         dataDir: '<your-data-dir>/.dsh-edge-t'
         workspaceRoot: '<your-data-dir>/.dsh-edge-t/a2a-workspace'
     # 同机多实例必须 per-instance storage root 隔离；共享默认 root 不受支持，插件只告警不覆盖

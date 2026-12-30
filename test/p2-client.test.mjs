@@ -279,6 +279,7 @@ function loadClientWithDom(opts = {}) {
   const reactStub = {
     createElement: (t, p, ...c) => ({ t, p, c: c.flat() }),
     useRef: (v) => ({ current: v }),
+    useReducer: (red, init) => [init, (a) => a], // ResViewHost resTick（订阅通知只验证副作用，不真重渲）
     useEffect: (fn) => { const cleanup = fn(); if (typeof cleanup === 'function') effectCleanups.push(cleanup) },
   }
   const sandbox = {
