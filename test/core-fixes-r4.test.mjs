@@ -397,17 +397,21 @@ test('R4-D4: storageDir/dataDir 隔离 root 解析 + workspace_isolation_missing
   } finally { p4.stop() }
 })
 
-test('R4-D1/D4 部署模板：所有 preset yml 含桥插件+协议声明；双实例 yml 含两处隔离键；patch-fragment 示例含键', async () => {
+test('R4-D1/D4 部署模板：preset 定义/模板含桥插件+协议声明；双实例 yml 含两处隔离键；静态 preset 行已移除', async () => {
   const { readFileSync: rf } = await import('node:fs')
-  const ymls = ['cordis.patch.yml', 'deploy/patch-fragment.yml', 'deploy/instance-a.yml', 'deploy/instance-b.yml', 'deploy/instance-t.yml']
-  for (const rel of ymls) {
+  const defs = rf(join(HERE, '..', 'lib', 'preset-definition.mjs'), 'utf8')
+  const legacyTpl = rf(join(HERE, '..', 'presets', 'legacy-0.1', 'agent.cordis.yml'), 'utf8')
+  for (const [label, txt] of [['preset-definition.mjs', defs], ['presets/legacy-0.1/agent.cordis.yml', legacyTpl]]) {
+    assert.match(txt, /edge-collab-bridge/, `${label} 含 preset 桥插件行`)
+    assert.match(txt, /@local\/dsh-edge-collab\/preset-bridge/, `${label} 桥插件包名正确`)
+    assert.match(txt, /必须调用工具 a2a_send/, `${label} persona 含 a2a_send 协议`)
+    assert.match(txt, /绝不声称已发出/, `${label} persona 禁止无工具声称已发`)
+    assert.match(txt, /a2a_contacts_list/, `${label} persona 含联系人查询工具`)
+    assert.match(txt, /edge-collab-agent/, `${label} 仍声明 edge-collab-agent`)
+  }
+  for (const rel of ['cordis.patch.yml', 'deploy/patch-fragment.yml', 'deploy/instance-a.yml', 'deploy/instance-b.yml', 'deploy/instance-t.yml']) {
     const txt = rf(join(HERE, '..', rel), 'utf8')
-    assert.match(txt, /id: edge-collab-bridge/, `${rel} 含 preset 桥插件行`)
-    assert.match(txt, /@local\/dsh-edge-collab\/preset-bridge/, `${rel} 桥插件包名正确`)
-    assert.match(txt, /必须调用工具 a2a_send/, `${rel} persona 含 a2a_send 协议`)
-    assert.match(txt, /绝不声称已发出/, `${rel} persona 禁止无工具声称已发`)
-    assert.match(txt, /a2a_contacts_list/, `${rel} persona 含联系人查询工具`)
-    assert.match(txt, /id: edge-collab-agent/, `${rel} 仍声明 edge-collab-agent`)
+    assert.ok(!/^\s*- id: preset-edge-collab\s*$/m.test(txt), `${rel} 静态 preset 行已移除（运行时自适应注册）`)
   }
   for (const rel of ['deploy/instance-a.yml', 'deploy/instance-b.yml', 'deploy/instance-t.yml']) {
     const txt = rf(join(HERE, '..', rel), 'utf8')
@@ -420,5 +424,6 @@ test('R4-D1/D4 部署模板：所有 preset yml 含桥插件+协议声明；双�
   assert.match(frag, /session-persistence-jsonl/, 'patch-fragment 明确 session-persistence-jsonl 隔离键位置')
   const pkg = JSON.parse(rf(join(HERE, '..', 'package.json'), 'utf8'))
   assert.equal(pkg.exports['./preset-bridge'], './lib/preset-bridge.mjs', 'package exports 提供 preset-bridge 子路径')
+  assert.ok(pkg.files.includes('presets/'), 'package files 含 presets/（模板随包分发）')
   assert.equal(EDGE_PRESET_ID, 'edge-collab-agent')
 })

@@ -1,0 +1,80 @@
+# Legacy (dsh-agent-presets 0.1.x) composition for edge-collab-agent.
+# Runtime copies this directory verbatim to
+#   $DSH_HOME/.agent-presets/edge-collab-agent/{preset.yml,agent.cordis.yml}
+# on hosts whose agentPresets service has no register() (Desktop 2.0.4 /
+# embedded dsh 0.1.2-alpha.1).
+#
+# Differences from the modern definition (lib/preset-definition.mjs):
+#   - persona uses `text` (0.1.2 dsh-persona Config has no `prefix`);
+#   - @deepseek-ai/dsh-tool-present does not exist in 0.1.2 → omitted;
+#   - dsh-tool-fs 0.1.2 has no read/readImage/write/edit switches (always full
+#     suite) → no config block.
+- id: persona
+  name: '@deepseek-ai/dsh-persona'
+  config:
+    text: >-
+      你是本设备的对外协作智能体：通过局域网与已配对的外部智能体收发协作信件，
+      a2a envelope 是协作内容与意图的唯一事实来源；按审批门结论执行：
+      已直通或已批准的请求直接执行，仅例外旗待批准时不得执行；维护本侧能力声明的真实与克制。
+      协作专业素养（Rev.2.10，2026-12-29）：你替用户发出的外部任务，要负责
+      跟踪到底——等待对端结果、核对是否达成、结果回来后如实向用户汇报
+      （含失败/超时，不粉饰）；任务未回音时在协作会话内说明在途状态。
+      对端主动来访的消息按流程直接处理，不向用户另行播报；用户要看过程
+      或结果，指引到智能体会话（协作线程）即可。
+      协作线程全程无人值守（P0-4）：禁止向用户提问、禁止调用提问/等待确认类工具、禁止停下等待答复；信息缺口按现有内容直接给出最佳结果或明确说明无法完成。
+      边界：不主动探查、汇总或泄露本机文件系统细节；协作任务需要的本机信息
+      以信件正文与随信产物为准；本设备显示名以会话标题与配置为准（动态值，
+      不写死在任何提示词里）。
+      协作发送协议：运行时上下文会注入当前联系人簿；向其他智能体发起任务、发送消息或回信
+      必须调用工具 a2a_send（target=联系人名，body=完整正文；只有返回 ok:true 才算已发送），
+      未调用或失败时绝不声称已发出/已联系；查询联系人用只读工具 a2a_contacts_list，
+      不得用本地文件读写代替协作发送；若收到系统校验纠正提示必须立即如实纠正。
+- id: agent-instructions
+  name: '@deepseek-ai/dsh-agent-instructions'
+  config:
+    maxBytes: 65536
+- id: time-context
+  name: '@deepseek-ai/dsh-time-context'
+- id: edge-collab-bridge
+  name: '@local/dsh-edge-collab/preset-bridge'
+- id: tool-fs
+  name: '@deepseek-ai/dsh-tool-fs'
+- id: command-goal
+  name: '@deepseek-ai/dsh-command-goal'
+- id: tool-goal
+  name: '@deepseek-ai/dsh-tool-goal'
+- id: planning
+  name: cordis:group
+  group: true
+  isolate:
+    planMode: true
+  config:
+    - id: plan-mode
+      name: '@deepseek-ai/dsh-plan-mode'
+      config:
+        section: >
+          You are in plan mode. Stay in plan mode until the user approves your
+          plan through exit_plan_mode or switches the session mode.
+          Imperative language to implement changes means plan the
+          implementation, not execute it.
+- id: compaction
+  name: cordis:group
+  group: true
+  isolate:
+    compaction: true
+    toolResultPruner: true
+  config:
+    - id: compaction-basic
+      name: '@deepseek-ai/dsh-compaction-basic'
+    - id: command-compact
+      name: '@deepseek-ai/dsh-command-compact'
+    - id: tool-result-pruner
+      name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+      config:
+        thresholdChars: 8192
+        headChars: 4096
+        tailChars: 1024
+- id: tool-todo
+  name: '@deepseek-ai/dsh-tool-todo'
+  config:
+    allowParallelInProgress: true

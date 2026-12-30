@@ -617,12 +617,15 @@ test('#16: 多实例 dataDir/日志/workspaceRegistry 隔离；preset 桥按 ses
 })
 
 // ── #17：三份实例 yml/patch-fragment 配置不漂移 ──────────────────────────────
-test('#17: 部署模板含 gateExceptionFlags/logLevel 与 Rev.2.10 协作专业素养段', () => {
+test('#17: 部署模板含 gateExceptionFlags/logLevel；preset 定义/legacy 模板含 Rev.2.10 协作专业素养段', () => {
   const files = ['deploy/instance-a.yml', 'deploy/instance-b.yml', 'deploy/instance-t.yml', 'deploy/patch-fragment.yml', 'cordis.patch.yml']
   for (const rel of files) {
     const txt = readFileSync(join(HERE, '..', rel), 'utf8')
     assert.match(txt, /gateExceptionFlags:\s*\['high_risk_op', 'destructive', 'outside_workspace_data'\]/, `${rel} 例外旗清单`)
     assert.match(txt, /logLevel:\s*'info'/, `${rel} logLevel`)
+  }
+  for (const rel of ['lib/preset-definition.mjs', 'presets/legacy-0.1/agent.cordis.yml']) {
+    const txt = readFileSync(join(HERE, '..', rel), 'utf8')
     assert.match(txt, /协作专业素养（Rev\.2\.10/, `${rel} Rev.2.10 persona`)
     assert.match(txt, /对端主动来访的消息按流程直接处理，不向用户另行播报/, `${rel} 零播报声明`)
   }

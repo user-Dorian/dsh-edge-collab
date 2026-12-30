@@ -198,30 +198,57 @@ test('R2.11: E8 对账语义退役——绝对发起者≠本侧的 plain 信随
   assert.ok(v2.approvalId?.startsWith('apr-'))
 })
 
-test('E9: 对外 preset 声明齐备——bundle patch 行在场且不含门控成员（约定测试）', async () => {
+test('E9: 对外 preset 定义齐备——静态 patch 行已移除；modern/legacy 定义不含门控成员（约定测试）', async () => {
   assert.equal(EDGE_PRESET_ID, 'edge-collab-agent')
   const { readFileSync: rf } = await import('node:fs')
   const { dirname: dn } = await import('node:path')
   const here = dn(fileURLToPath(import.meta.url))
-  const patch = rf(join(here, '..', 'cordis.patch.yml'), 'utf8')
-  assert.match(patch, /id: preset-edge-collab/, 'bundle patch 声明 preset-edge-collab 行')
-  assert.match(patch, /id: edge-collab-agent/, 'config.id = EDGE_PRESET_ID')
-  const rowStart = patch.indexOf('- id: preset-edge-collab')
-  const row = patch.slice(rowStart)
-  for (const gated of ['tool-pwsh', 'tool-jobs', 'workflow-ptc', 'tool-workflow']) {
-    assert.ok(!new RegExp(`^\\s*- id: ${gated}$`, 'm').test(row), `preset plugins 不得含门控成员 ${gated}`)
+  const { modernDefinition, legacyDefinition, EDGE_PERSONA_TEXT, legacyPresetFiles } = await import('../lib/preset-definition.mjs')
+  // 静态 preset 行已移除（旧 Desktop 无单数 dsh-agent-preset，静态行会拖垮整树）。
+  for (const rel of ['cordis.patch.yml', 'deploy/patch-fragment.yml', 'deploy/instance-a.yml', 'deploy/instance-b.yml', 'deploy/instance-t.yml']) {
+    const yml = rf(join(here, '..', rel), 'utf8')
+    assert.ok(!/^\s*- id: preset-edge-collab\s*$/m.test(yml), `${rel} 不得含静态 preset-edge-collab 行`)
+    assert.ok(!/@deepseek-ai\/dsh-agent-preset'/.test(yml), `${rel} 不得静态引用单数 dsh-agent-preset`)
   }
-  // 隔离收紧（docs/isolation.md）：shell/搜索/技能/委派/网络执行面整行剔除
-  for (const pruned of ['tool-bash', 'tool-fs-search', 'skill-filesystem', 'tool-skill', 'delegation', 'tool-subagent', 'tool-web']) {
-    assert.ok(!new RegExp(`^\\s*- id: ${pruned}$`, 'm').test(row), `preset plugins 不得含越界执行面 ${pruned}`)
+  const modern = modernDefinition()
+  assert.equal(modern.id, EDGE_PRESET_ID)
+  assert.equal(modern.order, 5)
+  const misc = ['tool-pwsh', 'tool-jobs', 'workflow-ptc', 'tool-workflow']
+  const pruned = ['tool-bash', 'tool-fs-search', 'skill-filesystem', 'tool-skill', 'delegation', 'tool-subagent', 'tool-web', 'tool-ask-user']
+  const modernIds = modern.plugins.map((r) => r.id)
+  for (const gated of misc) assert.ok(!modernIds.includes(gated), `modern preset 不得含门控成员 ${gated}`)
+  for (const row of pruned) assert.ok(!modernIds.includes(row), `modern preset 不得含越界/交互执行面 ${row}`)
+  assert.ok(modernIds.includes('tool-fs'), 'modern preset 含文件工具（协作任务最小能力）')
+  assert.ok(modernIds.includes('edge-collab-bridge'), 'modern preset 含 preset 桥插件')
+  assert.ok(modernIds.includes('present'), 'modern preset 保留 present（CLI 行为零变化）')
+  const modernPersona = modern.plugins.find((r) => r.id === 'persona')
+  assert.equal(modernPersona.config.prefix, EDGE_PERSONA_TEXT, 'modern persona 用 prefix 且与 YAML 折行文本一致')
+  assert.match(modernPersona.config.prefix, /禁止向用户提问/, 'modern persona 含无人值守禁提问声明')
+  const legacy = legacyDefinition()
+  assert.equal(legacy.id, EDGE_PRESET_ID)
+  const legacyIds = legacy.plugins.map((r) => r.id)
+  for (const gated of misc) assert.ok(!legacyIds.includes(gated), `legacy preset 不得含门控成员 ${gated}`)
+  for (const row of pruned) assert.ok(!legacyIds.includes(row), `legacy preset 不得含越界/交互执行面 ${row}`)
+  assert.ok(legacyIds.includes('edge-collab-bridge'), 'legacy preset 含 preset 桥插件')
+  assert.ok(!legacyIds.includes('present'), 'legacy preset 不含 0.1.2 缺失的 present 包')
+  const legacyPersona = legacy.plugins.find((r) => r.id === 'persona')
+  assert.equal(legacyPersona.config.text, EDGE_PERSONA_TEXT, 'legacy persona 用 text（旧 dsh-persona 只认 text）')
+  assert.equal(Object.prototype.hasOwnProperty.call(legacyPersona.config, 'prefix'), false, 'legacy persona 不写 prefix')
+  const legacyFs = legacy.plugins.find((r) => r.id === 'tool-fs')
+  assert.equal(legacyFs.config, undefined, 'legacy tool-fs 不写 0.1.2 不认的 read/readImage/write/edit 开关')
+  // 模板为运行时真相源：行与 persona 文本必须与 legacyDefinition 一致。
+  const tpl = legacyPresetFiles()
+  const cordisYml = tpl['agent.cordis.yml']
+  for (const need of ['- id: persona', '    text: >-', '- id: edge-collab-bridge', '@local/dsh-edge-collab/preset-bridge', '必须调用工具 a2a_send', '绝不声称已发出', 'a2a_contacts_list', '- id: tool-fs']) {
+    assert.ok(cordisYml.includes(need), `legacy agent.cordis.yml 含 ${need}`)
   }
-  assert.match(row, /dsh-tool-fs/, 'preset 含文件工具（协作任务最小能力）')
-  // 与 deploy/patch-fragment.yml 同源：隔离剔除必须双侧一致
-  const frag = rf(join(here, '..', 'deploy', 'patch-fragment.yml'), 'utf8')
-  const fragRow = frag.slice(frag.indexOf('- id: preset-edge-collab'))
-  for (const pruned of ['tool-bash', 'tool-fs-search', 'skill-filesystem', 'tool-skill', 'delegation', 'tool-subagent', 'tool-web']) {
-    assert.ok(!new RegExp(`^\\s*- id: ${pruned}$`, 'm').test(fragRow), `patch-fragment 同步剔除 ${pruned}`)
-  }
+  assert.ok(!/^\s*- id: tool-ask-user\s*$/m.test(cordisYml) && !/^\s*- id: present\s*$/m.test(cordisYml), 'legacy 模板不含 ask-user/present 行')
+  assert.match(cordisYml, /^\s+text: >-/m)
+  assert.ok(!/^\s+prefix:/m.test(cordisYml), 'legacy 模板 persona 不写 prefix')
+  const fsRow = cordisYml.slice(cordisYml.indexOf('- id: tool-fs'))
+  const fsRowBlock = fsRow.slice(0, fsRow.indexOf('- id: command-goal'))
+  assert.ok(!/read:|readImage|write:|edit:/.test(fsRowBlock), 'legacy 模板 tool-fs 行不写开关')
+  assert.match(tpl['preset.yml'], /^order: 5$/m, 'legacy preset.yml 声明 order')
 })
 
 test('E8: 共享台账视角对账——绝对发起者=本侧 → 维持 flow（单实例与回流行为不变）', () => {
@@ -727,7 +754,7 @@ test('P0-2: expireOrphanPairingCards——无 pending 请求对应的陈旧配�
 
 // ── P0-4：协作 preset 去除交互型 ask-user + 无人值守禁提问声明 ───────────────
 
-test('P0-4: preset/所有部署 yml 不含 tool-ask-user；persona 与 nudge 声明无人值守禁止提问', async () => {
+test('P0-4: 静态 yml/运行时 preset 定义均不含 tool-ask-user；persona 与 nudge 声明无人值守禁止提问', async () => {
   const { readFileSync: rf } = await import('node:fs')
   const { dirname: dn } = await import('node:path')
   const here = dn(fileURLToPath(import.meta.url))
@@ -742,8 +769,13 @@ test('P0-4: preset/所有部署 yml 不含 tool-ask-user；persona 与 nudge 声
     const txt = rf(f, 'utf8')
     assert.ok(!/tool-ask-user/.test(txt), `${f} 不得含 tool-ask-user`)
     assert.ok(!/dsh-tool-ask-user/.test(txt), `${f} 不得含 @deepseek-ai/dsh-tool-ask-user`)
-    assert.match(txt, /禁止向用户提问/, `${f} persona 含无人值守禁提问声明`)
   }
+  const defs = rf(join(here, '..', 'lib', 'preset-definition.mjs'), 'utf8')
+  assert.match(defs, /禁止向用户提问/, 'preset-definition 的 persona 含无人值守禁提问声明')
+  assert.ok(!/dsh-tool-ask-user/.test(defs), 'preset-definition 不得引用 dsh-tool-ask-user')
+  const legacyTpl = rf(join(here, '..', 'presets', 'legacy-0.1', 'agent.cordis.yml'), 'utf8')
+  assert.match(legacyTpl, /禁止向用户提问/, 'legacy preset 模板 persona 含无人值守禁提问声明')
+  assert.ok(!/dsh-tool-ask-user/.test(legacyTpl), 'legacy preset 模板不得引用 dsh-tool-ask-user')
   const idx = rf(join(here, '..', 'lib', 'index.js'), 'utf8')
   assert.match(idx, /禁止调用提问/, 'nudge 提示词明确禁止调用提问工具')
 })

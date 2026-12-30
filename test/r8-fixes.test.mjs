@@ -217,8 +217,8 @@ test('R8-2: 终态线程回报失败 → 延迟归档（信封留 inbox），恢
 })
 
 // ── P1-3：persona 与默认直通审批门语义一致 ───────────────────────────────────
-test('R8-3: persona 全部模板改为按审批门结论执行，不再与默认零卡直通矛盾', () => {
-  const files = ['cordis.patch.yml', 'deploy/patch-fragment.yml', 'deploy/instance-a.yml', 'deploy/instance-b.yml', 'deploy/instance-t.yml']
+test('R8-3: persona 定义/模板按审批门结论执行，不再与默认零卡直通矛盾（静态 preset 行已迁运行时定义）', () => {
+  const files = ['lib/preset-definition.mjs', 'presets/legacy-0.1/agent.cordis.yml']
   for (const rel of files) {
     const txt = readFileSync(join(HERE, '..', rel), 'utf8')
     assert.match(txt, /按审批门结论执行/, `${rel} 含审批门结论语义`)

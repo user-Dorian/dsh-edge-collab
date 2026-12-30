@@ -18,7 +18,8 @@
     "cordis.patch.yml",
     "deploy/",
     "docs/",
-    "package.json"
+    "package.json",
+    "presets/"
   ],
   "peerDependencies": {
     "@deepseek-ai/dsh-tools": "*",

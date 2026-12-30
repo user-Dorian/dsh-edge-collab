@@ -36,6 +36,8 @@ dsh plugin --profile web add "@local/dsh-edge-collab@file:$repo/plugins/agents/d
 
 装完可自查：profile 的 package.json `dsh.profile.bundles` 应自动追加 `@local/dsh-edge-collab`（实测 plugtest2 验证：add 会自动追加；若你的 dsh 版本没追加，手工把包名补进 bundles 列表即可）；`dsh --profile web --dump-config` 应含 `id: edge-collab` 行。
 
+> **Desktop 安装命令 / PATH pnpm 注意（2026-12-30）**：Desktop 2.0.18 / NEXT 2.0.29 走自带 dsh CLI 与 profile 依赖物化，装/启插件前确认系统 PATH 能找到 `pnpm`（缺失先 `npm i -g pnpm`，或把 Desktop 自带 runtime 目录加入 PATH）；Windows Git Bash 调 `dsh` 加 `MSYS_NO_PATHCONV=1`（见上）。命令同形：`dsh plugin --profile web add "@local/dsh-edge-collab@file:<repo-root>/plugins/agents/dsh-edge-collab"`（旧 Desktop 2.0.4 用其内置 CLI 同理）。安装后启动日志应出现 `host_capabilities` 行标明 `presetMode=register|file`。
+
 ## 3. 启动（单实例，免旗标）
 
 ```bash
@@ -101,16 +103,48 @@ dsh --profile web --host 127.0.0.1 --port 18971 --no-open
 - 巡检兜底（每 20s `ensureEdgeSession` / `ensureThreadSession`）：若事件未覆盖或会话为冷 blank，用 `sessionController.create({ sessionId, cwd, agentPreset: 'edge-collab-agent' })` 命名复用自愈（宿主 `claim` 路径对冷 blank 走 `reuseSetup` 重新挂载并记录 preset）。
 - 仅当会话已开始回合（宿主 `agent-preset/locked`）、宿主明确拒绝命名复用且新建了替代会话，或宿主 API 不可用且无法恢复时才弃钉/清绑定；弃钉同时**重置 create 频闸**（旧实现弃钉后 5min `rate_limited` 锁死）。日志事件：`edge_preset_selfheal`（info，restored/replaced）、`edge_preset_selfheal_failed`（warn，locked/failed）、`edge_session_ensure.presetSelfHealed=true`。
 
-**preset 声明包名/版本核实（源码实读，非猜）**：
+**preset 自适应注册与兼容矩阵（方案 A，2026-12-30；源码实读，非猜）**：
 
-| 宿主 | 实际包/机制 | `@deepseek-ai/dsh-agent-preset`（单数） | 本插件 `cordis.patch.yml` 的 `preset-edge-collab` 行 |
+静态 `preset-edge-collab` 声明行已从 `cordis.patch.yml` / `deploy/*.yml` 移除——旧 Desktop 只内置复数 `@deepseek-ai/dsh-agent-presets`，依赖单数 `@deepseek-ai/dsh-agent-preset` 的静态行会让整棵插件树加载失败。现在由插件在构造期做运行时能力探测自适应注册（`lib/index.js` `_initPresetRegistration` + `lib/preset-definition.mjs`），所有使用 `EDGE_PRESET_ID` 的路径（`ensureEdgeSession` / `ensureThreadSession` / `_selfHealEdgePreset`）先 `await this._presetReady`；`stop()` 释放 register disposer：
+
+- **新宿主**（`agentPresets.register` 为函数）：`await agentPresets.register(modernDefinition())`；definition `{id:'edge-collab-agent', order:5, plugins:[...]}` 与旧静态行逐项一致（persona `prefix`、agent-instructions、time-context、edge-collab-bridge、tool-fs 四开关、command-goal、tool-goal、planning/compaction 组、tool-todo、present）。重复 register（`Duplicate agent preset`）按幂等处理；注册失败记 error `preset_register_failed`。
+- **旧宿主**（无 `register`，有 `resolve`/`list`）：幂等原子写文件式 preset 到 `<DSH_HOME>/.agent-presets/edge-collab-agent/{preset.yml,agent.cordis.yml}`（模板随包 `presets/legacy-0.1/`，临时文件 + rename）；写后 `resolve/list` 复核，`broken`/写失败分别记 error `preset_file_verify_failed` / `preset_file_write_failed`。旧 0.1.2 包差异：dsh-persona 只认 `text`（不用 `prefix`）；无 `@deepseek-ai/dsh-tool-present`（剔除）；dsh-tool-fs 无 read/readImage/write/edit 开关（不写 config，总是全量）；其余包均在且同形。
+- **两路皆不可用**：记结构化 error `preset_api_unavailable`（不假装成功；后续 create 会显式报 Unknown agent preset）。启动 `host_capabilities`（debug）记录 `presetMode=register|file|none`、`presetOk`、API 能力、`sidebarRight`、dsh/tools/registry/legacy 版本探测（只记录，不按版本号分支）。
+
+| 宿主 | 内置 dsh / preset 机制 | 本插件实际注册路径 | 兼容性 |
 |---|---|---|---|
-| CLI / web profile `0.2.1-rc.5`（本机 `@deepseek-ai/dsh`） | `@deepseek-ai/dsh-agent-preset`（单数）+ `@deepseek-ai/dsh-agent-preset-registry`；声明式 patch 行 `name: '@deepseek-ai/dsh-agent-preset'` + `config.id/plugins` | 存在（v0.2.1-rc.5） | **兼容，正常加载**（`edge-collab-agent` 进入 registry roster） |
-| DSH Desktop `0.1.2-alpha.1`（`<dsh-desktop-install-root>` 内置 `@deepseek-ai/dsh`） | 仅 `@deepseek-ai/dsh-agent-presets`（复数）；filesystem 发现式 preset 目录 `$DSH_HOME/.agent-presets/<id>/{preset.yml,agent.cordis.yml}`，无 registry 声明式 patch 行 | **不存在** → 加载报 `Cannot find package '@deepseek-ai/dsh-agent-preset'` | **不兼容**（桌面版需改用文件式 preset 目录或等待桌面版升级到单数/声明式架构） |
+| CLI / web profile `0.2.1-rc.5` | 单数 `dsh-agent-preset` + `dsh-agent-preset-registry`（`register`） | `register(modernDefinition())` | **兼容**；CLI 行为零变化（definition 与旧静态行等价） |
+| Desktop `2.0.4`（内嵌 dsh `0.1.2-alpha.1`） | 仅复数 `dsh-agent-presets`（文件式 `$DSH_HOME/.agent-presets/<id>/{preset.yml,agent.cordis.yml}`；无 `register`） | 文件式 legacy preset（写 `$DSH_HOME/.agent-presets/edge-collab-agent/`，首次 session create 前完成） | **兼容（旧右栏降级+插件兜底 UI）**：无 `dsh-client-ui-sidebar-right` → 不渲染原生右栏三 tab，改由插件自有 fixed 抽屉承载：待审批卡（配对/例外，指纹+批准/拒绝）、发现/发起配对、联系人列表、队列/工作状态、能力声明；核心协作链与置顶/线程会话可用；整树不再因缺包启动失败 |
+| Desktop `2.0.18`（内嵌 dsh `0.2.1-rc.2`） | `dsh-agent-preset-registry`（`register`） | `register(modernDefinition())` | **兼容**；入口行按 `_panelList` 结构探测适配新 hash 前缀（非硬编码），刷新/冷启动入口自愈 |
+| Desktop NEXT `2.0.29-next`（dsh `0.3.0-rc.3`） | `dsh-agent-preset-registry`（`register`） | `register(modernDefinition())` | **兼容（待真机复验）**；入口/侧栏结构按后缀探测，兼容新 hash 前缀 |
 
-现有 `cordis.patch.yml` 保持单数声明不变（保护 CLI 0.2.1-rc.5 裸装）；Desktop 0.1.2-alpha.1 的文件式 preset 落地（把 edge 预设写成 `$DSH_HOME/.agent-presets/edge-collab-agent/agent.cordis.yml`）为后续兼容项，不在本轮盲改。
+> **旧 Desktop 2.0.4 兜底 UI 范围（2026-12-30 r19 FAIL-4 修复）**：`sidebarRightTabs`/`sidebarRight` 注入重试窗口（10s）后仍不可用时，插件启用自有兜底面板（`[data-a2a-fallback-panel]`，不依赖 sidebar-right 服务）+ 右下切换钮/徽标（`[data-a2a-fallback-toggle]`），并在无侧栏 nav 容器时挂左下浮动入口（`[data-a2a-fallback-entry]`）；有 `sidebarRight` 的新宿主完全走既有原生右栏路径，不启用兜底。兜底面板覆盖：**工作台**（待审批卡列表——含配对指纹/声明能力、批准/拒绝/重试显因；任务队列行点击进中区；工作状态；新待办自动展开+徽标）、**资源中心**（发现/发起配对/能力声明/联系人/对外工作区与记忆占位说明）、**联系人**（目录+线程索引，点击进中区会话）。原生右栏专属细节（产物/审批/审计三 tab 只读投影、资源 tab 的 Esc 行为按兜底面板口径）在旧 host 略有简化，但配对审批与例外审批可完整点击完成。
+
+> 真机验证点（另派独立验证）：① 旧 Desktop 2.0.4 首次启动 `host_capabilities.presetMode=file`、`$DSH_HOME/.agent-presets/edge-collab-agent/` 两文件落盘且 `presetOk=true`（profile node_modules 需可解析 `@local/dsh-edge-collab` 与 `@deepseek-ai/*`）；② 新宿主 `presetMode=register` 且首条 create 不报 Unknown preset；③ 旧 Desktop 兜底面板：资源中心「发现」配对、对端批准/拒绝配对卡（含指纹）、例外审批卡点击完成、徽标可见；④ Desktop 2.0.18 / NEXT 多 hash 前缀入口行在冷启动/刷新后出现，点击进 pinned edge 会话；⑤ Desktop NEXT 0.3.0-rc.3 全链。未真机前以上格为单测过/真机待复验。
 
 ## 4. 防火墙放行（发现不通时先查这里）
+
+### 4.1 首次启动自动配置（Windows，2026-12-30）
+
+插件在 edge services 启动后**异步触发一次**防火墙入站自动配置（`lib/firewall.mjs`，不阻塞启动）：
+
+- **探测（detect）**：PowerShell `Get-NetFirewallRule -Direction Inbound -Action Allow` + `Get-NetFirewallApplicationFilter` / `Get-NetFirewallPortFilter` 输出 JSON；匹配条件=已启用 + 入站 + Allow + `Program` 规范化路径等于当前 `process.execPath`（大小写/斜杠/引号无关；只按 `execPath` 匹配——Windows 上即 `node.exe`，Electron 宿主下即 electron/dsh 可执行文件本身，不匹配 `argv[0]`）+ Profile 覆盖 **Private 且 Public**（或 `Any`）+ 协议 `Any`。已有规则直接跳过（`firewall_rule_present`，不改不删）。
+- **补规则（add）**：缺失时执行
+  `<netsh.exe> advfirewall firewall add rule name="dsh-edge-collab (<basename>)" dir=in action=allow program="<process.execPath>" enable=yes profile=private,public protocol=any`。
+  - 管理员会话直接成功；
+  - 失败（通常缺管理员）→ **弹一次 UAC 提权**：`powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "Start-Process -FilePath 'netsh.exe' -ArgumentList '...' -Verb RunAs -Wait -WindowStyle Hidden"`；
+  - 添加后**二次 detect 确认**（不轻信退出码）；成功记 info `firewall_rule_added`（`ruleName/program/profile/method`），失败记 warn `firewall_rule_missing`（`reason/needsAdmin/program/error`，绝不静默、不抛崩启动）。
+- **幂等**：已有同名或已覆盖规则不重复添加；不删改现有规则。
+- **禁用开关**（任一即跳过）：
+  - 配置 `cfg.firewallAutoConfig: false`；
+  - 环境变量 `DSH_EDGE_FIREWALL_AUTO=0`（硬开关，压过配置 `true`；测试/无交互会话使用）；
+  - `cfg.edgeServices: false`（纯账本模式不占端口，不配防火墙）；
+  - `node --test`（`NODE_TEST_CONTEXT`）默认跳过，防止单测触发真实 netsh/UAC；单测需要时显式 `cfg.firewallAutoConfig: true` 并注入 `cfg._firewallService` / `cfg._firewallRunner`。
+  显式 `cfg.firewallAutoConfig: true` 在非测试环境强制启用（仍受 env=0 与 edgeServices:false 约束）。
+- **非 Windows**（macOS/Linux）：不执行任何系统命令，记 debug `firewall_rule_unsupported`；首次监听时按操作系统防火墙/UAC 提示手动放行入站 TCP/UDP。
+- **本机已知症状（2026-12-30）**：旧 `node.exe` 入站规则只覆盖 Public 档，而 WLAN 当前为 Private → 同网段设备发现不到/配对卡收不到。自动配置补的是 `private,public` 双档（程序级、任意协议）；若 UAC 被取消，按下方手动命令补一条即可。
+
+### 4.2 手动排查与放行
 
 Windows 逐网络档位放行制（findings-p3-precheck §Q8 实测）：
 
@@ -119,12 +153,16 @@ Windows 逐网络档位放行制（findings-p3-precheck §Q8 实测）：
 netsh advfirewall monitor show currentprofile
 # ② 查 node.exe 入站规则覆盖哪些档位
 netsh advfirewall firewall show rule name=all dir=in | findstr /i "node"
+# ③ 查自动配置写入的规则
+netsh advfirewall firewall show rule name="dsh-edge-collab (node.exe)"
 ```
 
-发现列表为空的常见原因 = 当前档位没有 node.exe 入站放行。给规则（本机执行；端口收窄到 LocalSubnet 更稳，任何端口=程序级放行）：
+发现列表为空的常见原因 = 当前档位没有 node.exe 入站放行。手动补规则（本机执行；程序级放行任意协议，或端口收窄到 LocalSubnet 更稳）：
 
 ```powershell
-# 专用档放行（把 node 路径换成本机实际路径，where node 可查）
+# 与插件自动配置等价（Private+Public、任意协议、程序级）
+netsh advfirewall firewall add rule name="dsh-edge-collab (node.exe)" dir=in action=allow program="C:\users\<you>\apps\nodejs\node.exe" enable=yes profile=private,public protocol=any
+# 或按协议拆开、限制来源网段（旧口径）
 netsh advfirewall firewall add rule name="node.exe LAN collab (UDP in)" dir=in action=allow program="C:\users\<you>\apps\nodejs\node.exe" protocol=udp remoteip=localsubnet
 netsh advfirewall firewall add rule name="node.exe LAN collab (TCP in)" dir=in action=allow program="C:\users\<you>\apps\nodejs\node.exe" protocol=tcp remoteip=localsubnet
 ```
@@ -168,12 +206,12 @@ off = 审批闸旁路：一切 peer 信件不再出卡停靠（含例外旗信�
 
 | 症状 | 先查 |
 |---|---|
-| 发现列表空 | 第 4 节防火墙三步；启动日志网卡绑定行；组播组/端口两端是否一致 |
+| 发现列表空 | 第 4 节防火墙三步；启动日志 `firewall_rule_present/added/missing`（missing 看 `needsAdmin`/`error`，UAC 取消则手动补或重启）；启动日志网卡绑定行；组播组/端口两端是否一致 |
 | 配对按钮报「不在发现缓存」 | 对端 announce 过期（15s TTL），等下一拍或查对端进程是否存活 |
 | 批准后仍收不到消息 | 双端信任态是否 `authorized`（发现页行内徽标）；对端 pairPort 是否被本机防火墙 TCP 拦（同第 4 节，TCP 规则也要） |
 | 消息发出但时间线一直「已发出」 | outbox 待转发→数据面投递失败，看 `a2a.log` 中该 envelopeId 的 `dispatch_failed`（httpStatus/retryable/reason/attempt）与 `peer_send_failed` |
 | 打开 UI 后中区显示「标准模式」/入口变成 standard 会话 | 宿主 blank 复用 `reuseLive` 把置顶会话 preset 重置为 standard；查 `a2a.log` 的 `edge_preset_selfheal`（restored/replaced）与 `edge_preset_selfheal_failed`；若持续失败看 `session_isolation_discard` 是否因非 blank/locked 触发重建（见 §3.2） |
-| 桌面版启动报 `Cannot find package '@deepseek-ai/dsh-agent-preset'` | Desktop 0.1.2-alpha.1 仅内置复数 `dsh-agent-presets`（文件式 preset）；本插件声明式 preset 行适配 CLI 0.2.1-rc.5，见 §3.2 版本兼容表 |
+| `preset_api_unavailable` / `preset_register_failed` / `preset_file_write_failed` | 运行时 preset 注册失败：查 `host_capabilities` 的 `presetMode`（none/register/file）与 `presetOk`；确认宿主有 `agentPresets` 服务（新宿主 `register`，旧 Desktop 2.0.4 为文件式）；旧宿主还需确认 profile node_modules 可解析 `@local/dsh-edge-collab` 与 `@deepseek-ai/*`。详见 §3.2 兼容矩阵 |
 
 ## 8. 排障（日志系统，2026-12-29 深化）
 
@@ -224,6 +262,16 @@ off = 审批闸旁路：一切 peer 信件不再出卡停靠（含例外旗信�
 | edge_session_rename_failed | warn | sessionId/reason/durationMs | 置顶会话改名失败（best-effort） |
 | thread_session_list_failed | warn | threadId/sessionId/reason/durationMs | 会话 list 失败，诚实返回原绑定值（不误杀） |
 | contacts_service_unavailable | error | reason | 联系人簿读取/写入异常 |
+
+**防火墙自动配置（firewall.mjs + index.js）**
+
+| 码 | 级 | 关键字段 | 含义 |
+|---|---|---|---|
+| firewall_rule_present | info | ruleName/program/profile/matchRule | 已存在覆盖当前程序（入站 Allow + Private&Public/Any + 协议 Any）的规则，跳过添加 |
+| firewall_rule_added | info | ruleName/program/profile/method(direct\|elevated)/matchRule/durationMs | 已添加规则且二次 detect 确认成功（method=elevated 表示经一次 UAC 提权） |
+| firewall_rule_missing | warn | reason/needsAdmin/program/ruleName/error/durationMs | 自动配置未能确认规则存在（直接 add 失败 + 提权失败/取消，或添加后二次探测仍缺失）；需手动放行，不静默不抛错 |
+| firewall_rule_skipped | debug | reason(config_disabled\|env_disabled)/platform/program | 显式配置或环境变量禁用了自动配置（edgeServices:false 与测试上下文静默跳过） |
+| firewall_rule_unsupported | debug | platform/program/ruleName | 非 Windows 平台不执行系统命令，需按 OS 防火墙/UAC 提示手动放行入站 |
 
 **配对/信任（pairing.mjs + edge-services.mjs）**
 

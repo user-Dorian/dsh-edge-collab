@@ -17,8 +17,15 @@ shell、宿主搜索、技能加载、子智能体派生、网络抓取五个执
 - `edge-collab-agent` 预设 plugins 最终成员：persona / agent-instructions / time-context /
   edge-collab-bridge（`@local/dsh-edge-collab/preset-bridge`，preset 作用域桥：动态联系人/协议
   上下文 + `a2a_send` / `a2a_contacts_list` 工具）/ tool-fs / command-goal / tool-goal /
-  planning 组 / compaction 组 / tool-todo / present（`cordis.patch.yml` preset-edge-collab 行；
-  `deploy/patch-fragment.yml` 与 `deploy/instance-*.yml` 同源）。
+  planning 组 / compaction 组 / tool-todo / present。
+  **声明源（2026-12-30 方案 A）**：静态 `preset-edge-collab` patch 行已从 `cordis.patch.yml` /
+  `deploy/*.yml` 移除，改由插件运行时自适应注册——新宿主经 `agentPresets.register`
+  登记 `lib/preset-definition.mjs` 的 modern definition；旧 Desktop 2.0.4（dsh 0.1.2）写文件式
+  `$DSH_HOME/.agent-presets/edge-collab-agent/{preset.yml,agent.cordis.yml}`（模板
+  `presets/legacy-0.1/`）。旧宿主降级差异：无 `dsh-tool-present`（剔除 present 行，模型少一个
+  present 工具）；`dsh-persona` 用 `text` 等价提示词；`dsh-tool-fs` 0.1.2 无
+  read/readImage/write/edit 开关（恒全量 read/write/edit，故不写 config）——剔除面（shell/
+  搜索/技能/委派/web）两侧一致，隔离边界不因版本放宽。
 - 整行剔除（原成员 → 理由）：
 
 | 剔除成员 | 理由 |

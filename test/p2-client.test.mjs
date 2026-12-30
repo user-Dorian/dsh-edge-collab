@@ -212,7 +212,7 @@ function loadClientWithDom(opts = {}) {
       setAttribute(k, v) { this.attrs[k] = v },
       getAttribute(k) { return k in this.attrs ? this.attrs[k] : null },
       get previousElementSibling() { return this.parent ? this.parent.children[this.parent.children.indexOf(this) - 1] ?? null : null }, // R10 入口重挂幂等判定
-      insertBefore(node, ref) { if (ref === node) return node; const i = this.children.indexOf(ref); this.children.splice(i < 0 ? this.children.length : i, 0, node); node.parent = this; return node }, // R10（ref===node 时 no-op=真实 DOM 语义）
+      insertBefore(node, ref) { if (ref === node) return node; if (node.parent && node.parent.children) { const oi = node.parent.children.indexOf(node); if (oi >= 0) node.parent.children.splice(oi, 1); } const i = this.children.indexOf(ref); this.children.splice(i < 0 ? this.children.length : i, 0, node); node.parent = this; return node }, // R10（ref===node 时 no-op=真实 DOM 语义；移动已有节点先摘除）
       hasAttribute(k) { return k in this.attrs },
       removeAttribute(k) { delete this.attrs[k] },
       addEventListener(t, fn) { (this._ev[t] ||= []).push(fn) },
@@ -242,7 +242,7 @@ function loadClientWithDom(opts = {}) {
         return []
       },
       remove() { if (this.parent) { const i = this.parent.children.indexOf(this); if (i >= 0) this.parent.children.splice(i, 1); } this.connected = false; this.parent = null }, // R13 清扫删除（真实 DOM 语义）
-      replaceChildren(...nodes) { this.children = nodes.flatMap((n) => (n.tag === '#frag' ? n.children : [n])) },
+      replaceChildren(...nodes) { for (const c of this.children) { c.connected = false; c.parent = null; } const flat = nodes.flatMap((n) => (n.tag === '#frag' ? n.children : [n])); for (const c of flat) c.parent = this; this.children = flat },
       closest(sel) {
         const s = String(sel)
         let n = this
@@ -296,6 +296,12 @@ function loadClientWithDom(opts = {}) {
           const walk = (n, out) => { if ('data-row-key' in n.attrs) out.push(n); for (const c of (n.children ?? [])) walk(c, out); return out }
           return docRows.reduce((out, r) => walk(r, out), [])
         }
+        // r19 多版本结构探测选择器（class 后缀/包含 + nav + aria-current）
+        if (s === '[class*="_panelList"]') return docRows.filter((r) => String(r.className).split(/\s+/).some((t) => t.includes('_panelList')))
+        if (s === '[class*="_panelActive"]') return docRows.filter((r) => String(r.className).split(/\s+/).some((t) => t.includes('_panelActive')))
+        if (s === 'nav') return docRows.filter((r) => String(r.tag ?? '').toLowerCase() === 'nav')
+        if (s === 'button[aria-current="page"]') return docRows.filter((r) => r.tag === 'button' && r.attrs?.['aria-current'] === 'page')
+        if (s === '[data-a2a-edge-entry]') return docRows.find((r) => 'data-a2a-edge-entry' in r.attrs) ? [docRows.find((r) => 'data-a2a-edge-entry' in r.attrs)] : []
         const toks = s.split(/[,\s.]+/).filter(Boolean) // '.a.b' 复合选择器按 . 拆
         return docRows.filter((r) => toks.every((t) => String(r.className).split(/\s+/).includes(t)))
       },
@@ -1995,4 +2001,262 @@ test('UI-B6: 弃钉/重建换新 sid——宿主 unpinSession 同步取消旧 si
   ui.rpPumpTick()
   await new Promise((r) => setTimeout(r, 10))
   assert.deepEqual(unpinned, [], '列表未就绪不误删置顶')
+})
+
+// ── r19 多版本兼容修复回归（2026-12-30）────────────────────────────────────
+const textOfDom = (el) => {
+  const out = []
+  const rec = (n) => {
+    if (!n) return
+    if (typeof n === 'string' || typeof n === 'number') { out.push(String(n)); return }
+    if (typeof n.textContent === 'string' && n.textContent) out.push(n.textContent)
+    for (const c of (n.children ?? [])) rec(c)
+  }
+  rec(el)
+  return out.join(' ')
+}
+
+test('R19-1a: 入口结构探测多 hash 前缀（CLI hHd-Xa / D18 bJOniG / NEXT OpoS0a）——不硬编码前缀、真实 nav 胜出、点击进钉存会话', async () => {
+  assert.ok(!SRC.includes("querySelector('nav.hHd-Xa_panelList')"), '入口探测不再硬编码 CLI hash 类名')
+  assert.ok(SRC.includes("querySelectorAll('[class*=\"_panelList\"]')"), '按 _panelList 后缀/包含匹配导航列表')
+  for (const prefix of ['hHd-Xa', 'bJOniG', 'OpoS0a']) {
+    const { ui, docRows, mkEl } = loadClientWithDom()
+    // 诱饵：非 nav 的 panelList 候选（无 panelRow 行、无 nav 语义），真实侧栏应胜出
+    const decoy = mkEl('div'); decoy.className = 'zzz_panelList'
+    const decoyChild = mkEl('span'); decoyChild.textContent = '诱饵'; decoy.appendChild(decoyChild)
+    const nav = mkEl('nav'); nav.className = `${prefix}_panelList`
+    const pluginBtn = mkEl('button'); pluginBtn.className = `${prefix}_panelRow`; pluginBtn.textContent = '插件'
+    nav.appendChild(pluginBtn)
+    docRows.push(decoy, decoyChild, nav, pluginBtn)
+    const opened = []
+    const rs = rightTabsStub('S-E')
+    ui.setRightSvc(rs.svc)
+    ui.RP.ready = true
+    ui.setUiWorkspaceSvc({ openSession: (sid) => { opened.push(sid) } })
+    ui.setEdgePinSvc(() => {})
+    ui.ensureEdgePinned(() => Promise.resolve({ sessionId: 'S-E' }))
+    await new Promise((r) => setTimeout(r, 30))
+    ui.edgeEntryMount()
+    const row = nav.children[0]
+    assert.ok(row && row.attrs['data-a2a-edge-entry'] !== undefined, `${prefix}: 入口行插在真实 nav 首位（候选选择正确）`)
+    assert.ok(String(row.className).includes(`${prefix}_panelRow`), `${prefix}: 行样式类沿用宿主 hash 前缀`)
+    const titleNode = row.children.find((c) => String(c.className).includes(`${prefix}_panelTitle`))
+    assert.ok(titleNode, `${prefix}: 标题用宿主同前缀 panelTitle`)
+    assert.equal(decoy.children.some((c) => 'data-a2a-edge-entry' in (c.attrs ?? {})), false, `${prefix}: 诱饵容器不挂入口`)
+    row.click()
+    assert.deepEqual(opened, ['S-E'], `${prefix}: 点击入口=openSession(钉存 sid)`)
+  }
+})
+
+test('R19-1b: 新 hash 宿主激活面板行后缀识别——入口互斥熄灭、宿主行不被删（R13-A3 不回归）', async () => {
+  const prefix = 'OpoS0a'
+  const { ui, ls, docRows, mkEl } = loadClientWithDom()
+  const nav = mkEl('nav'); nav.className = `${prefix}_panelList`
+  const hostPlugin = mkEl('button'); hostPlugin.className = `${prefix}_panelRow ${prefix}_panelActive`
+  hostPlugin.setAttribute('aria-current', 'page'); hostPlugin.textContent = '插件'
+  const hostIcon = mkEl('button'); hostIcon.className = `${prefix}_panelRow`; hostIcon.textContent = '插件图标'
+  nav.appendChild(hostPlugin); nav.appendChild(hostIcon)
+  docRows.push(nav, hostPlugin, hostIcon)
+  const rs = rightTabsStub('S-N')
+  ui.setRightSvc(rs.svc)
+  ui.RP.ready = true
+  ui.setEdgePinSvc(() => {})
+  ls.setItem('dsh.sessions.current', JSON.stringify({ sessionId: 'S-N' }))
+  ui.ensureEdgePinned(() => Promise.resolve({ sessionId: 'S-N' }))
+  await new Promise((r) => setTimeout(r, 30))
+  ui.edgeEntryMount()
+  const entry = nav.children[0]
+  assert.ok(entry && entry.attrs['data-a2a-edge-entry'] !== undefined, '入口行在案')
+  ui.edgeEntrySync()
+  assert.equal(entry.attrs['data-a2a-entry-active'], '0', '新 hash 宿主面板激活 → 入口熄（后缀匹配生效）')
+  hostPlugin.className = `${prefix}_panelRow`
+  hostPlugin.removeAttribute('aria-current')
+  ui.edgeEntrySync()
+  assert.equal(entry.attrs['data-a2a-entry-active'], '1', '宿主退出面板激活 → 入口亮')
+  ui.pinGuard()
+  assert.ok(nav.children.includes(hostPlugin) && nav.children.includes(hostIcon), '宿主原生行全程保留（只认插件自有标记）')
+  const entries = nav.children.filter((c) => 'data-a2a-edge-entry' in (c.attrs ?? {}))
+  assert.equal(entries.length, 1, '入口行唯一')
+})
+
+test('R20-1: NEXT Desktop DIV.panelEntry 行 + 末尾 SPAN 更多——入口插到首行（插件之前），不删改宿主行', async () => {
+  // r20 真机：NEXT 侧栏行是 DIV.panelEntry（非 button/span），旧锚点误选末尾 SPAN.更多
+  // → 入口落到 index=2。锚点必须取首个真实面板行，并排除「更多」与自有标记行。
+  for (const rowCls of ['OpoS0a_panelEntry OpoS0a_panelEntryWide', 'panelEntry']) {
+    const { ui, docRows, mkEl } = loadClientWithDom()
+    const nav = mkEl('nav'); nav.className = 'OpoS0a_panelList'
+    const pluginRow = mkEl('div'); pluginRow.className = rowCls; pluginRow.textContent = '插件'
+    const autoRow = mkEl('div'); autoRow.className = rowCls; autoRow.textContent = '自动化任务'
+    const more = mkEl('span'); more.className = 'vcKAfa_root OpoS0a_moreAnchor'; more.textContent = '更多'
+    nav.appendChild(pluginRow); nav.appendChild(autoRow); nav.appendChild(more)
+    docRows.push(nav, pluginRow, autoRow, more)
+    ui.setUiWorkspaceSvc({ openSession: () => { } })
+    ui.setEdgePinSvc(() => { })
+    ui.ensureEdgePinned(() => Promise.resolve({ sessionId: 'S-NEXT' }))
+    await new Promise((r) => setTimeout(r, 30))
+    ui.edgeEntryMount()
+    const entry = nav.children[0]
+    assert.ok(entry && entry.attrs['data-a2a-edge-entry'] !== undefined, `${rowCls}: 入口在 nav 首行`)
+    assert.equal(nav.children.length, 4, `${rowCls}: 宿主 3 行全保留`)
+    assert.equal(nav.children[1], pluginRow, `${rowCls}: 插件行紧随入口`)
+    assert.equal(nav.children[2], autoRow, `${rowCls}: 自动化任务行顺序不变`)
+    assert.equal(nav.children[3], more, `${rowCls}: 更多仍居末尾`)
+    assert.equal(nav.children.filter((c) => 'data-a2a-edge-entry' in (c.attrs ?? {})).length, 1, `${rowCls}: 入口唯一`)
+    // 旧错位态（入口在 index=2）重挂后归位首行，仍只移动自有行
+    nav.insertBefore(entry, more)
+    assert.equal(nav.children.indexOf(entry), 2, `${rowCls}: 构造旧错位态`)
+    ui.edgeEntryMount()
+    assert.equal(nav.children[0], entry, `${rowCls}: 重挂归位首行`)
+    assert.equal(nav.children.length, 4, `${rowCls}: 重挂不增删宿主行`)
+    assert.equal(nav.children[3], more, `${rowCls}: 更多仍在末尾`)
+  }
+})
+
+test('R19-2a: 无侧栏 nav 容器时兜底入口——立即可见可点进钉存会话、nav 恢复后回归 nav（不静默无入口）', async () => {
+  const { ui, ls, bodyKids, docRows, mkEl } = loadClientWithDom()
+  const opened = []
+  const rs = rightTabsStub('S-STD')
+  ui.setRightSvc(rs.svc)
+  ui.RP.ready = true
+  ui.setUiWorkspaceSvc({ openSession: (sid) => { opened.push(sid); ls.setItem('dsh.sessions.current', JSON.stringify({ sessionId: sid })) } })
+  ui.setEdgePinSvc(() => {})
+  ls.setItem('dsh.sessions.current', JSON.stringify({ sessionId: 'S-STD' })) // 刷新后宿主默认新建标准会话
+  ui.ensureEdgePinned(() => Promise.resolve({ sessionId: 'S-E' }))
+  await new Promise((r) => setTimeout(r, 30))
+  ui.edgeEntryMount()
+  const fbRow = bodyKids.find((e) => e.attrs && 'data-a2a-fallback-entry' in e.attrs)
+  assert.ok(fbRow, '无 nav 时挂浮动兜底入口（data-a2a-edge-entry）')
+  assert.ok('data-a2a-edge-entry' in fbRow.attrs, '兜底入口带统一入口标记')
+  assert.equal(ui.edgeCurrentNow(), false, '刷新后停在标准会话')
+  fbRow.click()
+  assert.deepEqual(opened, ['S-E'], '点击兜底入口 → 进入钉存 edge 会话')
+  assert.equal(ui.currentSessionIdNow(), 'S-E')
+  ui.edgeEntrySync()
+  assert.equal(fbRow.attrs['data-a2a-entry-active'], '1', '兜底入口同样只读派生 active')
+  // 宿主侧栏稍后出现 → 下次挂载迁回 nav 并移除浮动入口
+  const nav = mkEl('nav'); nav.className = 'bJOniG_panelList'
+  const pluginBtn = mkEl('button'); pluginBtn.className = 'bJOniG_panelRow'; pluginBtn.textContent = '插件'
+  nav.appendChild(pluginBtn); docRows.push(nav, pluginBtn)
+  ui.edgeEntryMount()
+  assert.ok(nav.children[0] && nav.children[0].attrs['data-a2a-edge-entry'] !== undefined, 'nav 出现后入口迁入 nav 首行')
+  assert.equal(fbRow.isConnected, false, '浮动兜底入口退场（唯一入口）')
+})
+
+test('R19-4a: 旧 host 无 sidebarRight 兜底 UI——待办徽标/配对卡指纹/批准拒绝点击调用 approvalDecide', async () => {
+  const { ui, conn, bodyKids } = loadClientWithDom()
+  const calls = []
+  const pending = [
+    { approvalId: 'apr-pair', type: 'pairing', risk: 'high', from: '小北', fromDeviceId: 'PEER-1', requestedAt: '2026-12-30T01:00:00Z', summary: '请求与本设备配对', pairing: { fpGrouped: 'ABCD EFGH IJKL', caps: ['chat', 'files'] } },
+    { approvalId: 'apr-exc', type: 'capability_call', risk: 'medium', from: '小南', fromDeviceId: 'PEER-2', threadKey: 't-1', requestedAt: '2026-12-30T01:01:00Z', summary: '调用 write_file' },
+  ]
+  const call = (m, ...a) => {
+    calls.push([m, ...a])
+    if (m === 'approvalList') return Promise.resolve({ pending: pending.slice(), badge: pending.length, closed: [] })
+    if (m === 'approvalDecide') return Promise.resolve({ ok: true })
+    if (m === 'queueSnapshot') return Promise.resolve({ outbound: [{ threadKey: 't-q', peerName: '小北', subject: '队列任务', status: 'queued', lastAt: '2026-12-30T01:02:00Z' }], inbound: [] })
+    if (m === 'pipelineStatus') return Promise.resolve({ self: { phase: 'idle', queueDepth: 0 } })
+    return Promise.resolve(null)
+  }
+  conn.LIVE.approvals = { pending: pending.slice(), badge: pending.length }
+  const okEnable = ui.enableFallbackUi(call)
+  assert.equal(okEnable, true, 'sidebarRight 不可用 → 启用兜底 UI')
+  assert.equal(ui.RP.fallbackUi, true)
+  const toggle = bodyKids.find((e) => e.attrs && 'data-a2a-fallback-toggle' in e.attrs)
+  const host = bodyKids.find((e) => e.attrs && 'data-a2a-fallback-panel' in e.attrs)
+  assert.ok(toggle && host, '兜底切换钮+抽屉容器已挂页面')
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(host.attrs['data-open'], '1', '有待办自动展开工作台卡面（旧 host 可见）')
+  const badge = findAllNodes(toggle, (n) => n.attrs?.['data-a2a-fallback-badge'] !== undefined)[0]
+  assert.equal(badge.textContent, '2', '兜底钮徽标=待办数')
+  assert.equal(badge.style.display, '', '有待办徽标可见')
+  const cards = findAllNodes(ui.FB.body, (n) => n.attrs?.['data-a2a-fb-approval'] !== undefined)
+  assert.equal(cards.length, 2, '待审批卡渲染（配对卡+例外卡）')
+  const pairCard = cards.find((c) => c.attrs['data-approval-id'] === 'apr-pair')
+  assert.ok(pairCard, '配对审批卡在案')
+  assert.match(textOfDom(pairCard), /ABCD EFGH IJKL/, '配对卡展示对端指纹')
+  assert.match(textOfDom(pairCard), /chat、files/, '配对卡展示声明能力')
+  // 批准配对
+  const approve = findAllNodes(pairCard, (n) => n.attrs?.['data-a2a-fb-approve'] !== undefined)[0]
+  assert.ok(approve, '配对卡有批准按钮')
+  approve.click()
+  await new Promise((r) => setTimeout(r, 30))
+  assert.ok(calls.some((c) => c[0] === 'approvalDecide' && c[1] === 'apr-pair' && c[2] === 'approved'), '点击批准调用 approvalDecide(apr-pair, approved)')
+  // 拒绝例外卡（重绘后重新取节点）
+  const cards2 = findAllNodes(ui.FB.body, (n) => n.attrs?.['data-a2a-fb-approval'] !== undefined)
+  const excCard = cards2.find((c) => c.attrs['data-approval-id'] === 'apr-exc')
+  assert.ok(excCard, '例外审批卡在案')
+  const reject = findAllNodes(excCard, (n) => n.attrs?.['data-a2a-fb-reject'] !== undefined)[0]
+  assert.ok(reject, '例外卡有拒绝按钮')
+  reject.click()
+  await new Promise((r) => setTimeout(r, 30))
+  assert.ok(calls.some((c) => c[0] === 'approvalDecide' && c[1] === 'apr-exc' && c[2] === 'rejected'), '点击拒绝调用 approvalDecide(apr-exc, rejected)')
+  assert.ok(findAllNodes(ui.FB.body, (n) => n.attrs?.['data-a2a-fb-queue-row'] !== undefined).length >= 1, '工作台队列行渲染')
+  ui.disableFallbackUi()
+  assert.equal(host.isConnected, false, '退出兜底 UI 清理页面')
+})
+
+test('R19-4b: 旧 host 兜底资源中心——发现页可点配对调用 pairInitiate、联系人列表可点击进会话', async () => {
+  const { ui } = loadClientWithDom()
+  const calls = []
+  const opened = []
+  const call = (m, ...a) => {
+    calls.push([m, ...a])
+    if (m === 'discoveryList') return Promise.resolve({
+      self: { displayName: '本机', fp: 'AAAABBBBCCCCDDDD' },
+      group: '224.100.10.10', port: 50311, announceStatus: { state: 'stopped' },
+      peers: [{ deviceId: 'PEER-AAAA1111', displayName: '小北', trust: 'unverified', paired: false, ip: '192.168.1.9', pairPort: 50000, caps: ['chat'], pluginVer: '1.0', fp: '1234567890abcdef', seenMsAgo: 1000 }],
+    })
+    if (m === 'pairInitiate') return Promise.resolve({ ok: true, requestId: 'pair-r19' })
+    if (m === 'directory') return Promise.resolve({ self: { deviceId: 'SELF' }, contacts: [{ deviceId: 'PEER-AAAA1111', displayName: '小北', relation: 'paired' }] })
+    if (m === 'threadIndex') return Promise.resolve({ items: [{ peerDeviceId: 'PEER-AAAA1111', threadKey: 't-c1', sessionId: 'S-T1', subject: '协作一', status: 'queued', lastAt: '2026-12-30T01:00:00Z' }] })
+    if (m === 'ensureThreadSession') return Promise.resolve({ sessionId: 'S-T1' })
+    return Promise.resolve(null)
+  }
+  ui.setUiWorkspaceSvc({ openSession: (sid) => { opened.push(sid) } })
+  ui.setEdgePinSvc(() => {})
+  ui.ensureEdgePinned(() => Promise.resolve({ sessionId: 'S-E' }))
+  await new Promise((r) => setTimeout(r, 30))
+  ui.enableFallbackUi(call)
+  // 资源中心菜单项 → 兜底资源视图（不再 toast「右栏尚未就绪」）
+  const okRes = ui.openResView({ name: '发现（附近智能体）' })
+  assert.equal(okRes, true, '兜底路径资源中心可打开')
+  await new Promise((r) => setTimeout(r, 20))
+  assert.ok(findAllNodes(ui.FB.body, (n) => n.attrs?.['data-a2a-fb-resource'] !== undefined).length > 0, '兜底资源中心视图渲染')
+  const disc = findAllNodes(ui.FB.body, (n) => n.attrs?.['data-a2a-discovery'] !== undefined)[0]
+  assert.ok(disc, '发现页在兜底资源中心内渲染')
+  const pairBtn = findAllNodes(disc, (n) => n.attrs?.['data-a2a-pair-btn'] === 'PEER-AAAA1111')[0]
+  assert.ok(pairBtn, '未配对设备有配对按钮')
+  pairBtn.click()
+  await new Promise((r) => setTimeout(r, 20))
+  assert.ok(calls.some((c) => c[0] === 'pairInitiate' && c[1] === 'PEER-AAAA1111'), '点击配对调用 pairInitiate 完整参数')
+  disc.connected = false // 停止发现轮询（测试清理）
+  // 联系人 tab：目录+线程索引 → 行可点进中区会话
+  ui.openFallbackPanel('contacts')
+  await new Promise((r) => setTimeout(r, 20))
+  const contactRow = findAllNodes(ui.FB.body, (n) => n.attrs?.['data-a2a-fb-contact'] === 'PEER-AAAA1111')[0]
+  assert.ok(contactRow, '联系人行渲染')
+  assert.match(textOfDom(contactRow), /小北/, '联系人显示名上屏')
+  contactRow.click()
+  await new Promise((r) => setTimeout(r, 20))
+  assert.ok(opened.includes('S-T1'), '点击联系人 → 中区打开其会话')
+  ui.threadClear()
+  ui.disableFallbackUi()
+})
+
+test('R19-4c: 旧 host 兜底 UI 默认不启用——有 sidebarRight 时既有路径完全不变', async () => {
+  const { ui, ls } = loadClientWithDom()
+  const rs = rightTabsStub('sess')
+  ui.setRightSvc(rs.svc)
+  ui.RP.ready = true
+  const opened = []
+  ui.setEdgePinSvc(() => {})
+  ui.setUiWorkspaceSvc({ openSession: (sid) => { opened.push(sid) } })
+  ui.ensureEdgePinned(() => Promise.resolve({ sessionId: 'S-E' }))
+  await new Promise((r) => setTimeout(r, 20))
+  ls.setItem('dsh.sessions.current', JSON.stringify({ sessionId: 'S-E' }))
+  ui.openEdgeWorkbench()
+  assert.deepEqual(rs.opened, ['a2aEdge'], '有sidebarRight：打开原生右栏工作台 tab')
+  assert.equal(ui.enableFallbackUi(() => Promise.resolve(null)), false, 'sidebarRight 可用时不启用兜底 UI')
+  assert.equal(ui.FB.enabled, false, '兜底 UI 未启用')
+  assert.ok(!ui.RP.fallbackUi, 'RP.fallbackUi 未置位')
 })
