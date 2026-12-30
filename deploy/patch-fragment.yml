@@ -26,6 +26,9 @@
         # Rev.2.11 例外清单：默认全直通（围栏内没有需要人裁决的动作）；信封显式
         # 带下列任一真值字段才出卡。三类例外=①本清单 ②围栏拒绝转知情卡（内置）
         # ③配对/信任变更（pair 服务自带）。整行覆盖可增删旗名。
+        # r27：outside_workspace_data（数据共享卡）与围栏知情卡没有可批准态
+        #（decide() 引擎硬拦 approved，UI 只出拒绝面）——工作区外数据请求只能
+        # 拒绝（信封归档+对端拒绝终态）或到期自动作废。
         gateExceptionFlags: ['high_risk_op', 'destructive', 'outside_workspace_data']
         # 分级日志（2026-12-29 深化）：debug|info|warn|error，默认 info；文件写全级别
         # （含 debug）到 <logDir>/a2a.log；stdout 按级别过滤：debug 只落文件，

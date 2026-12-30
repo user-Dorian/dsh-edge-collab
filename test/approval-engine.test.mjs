@@ -142,7 +142,7 @@ test('R2.11: 例外旗映射——outside_workspace_data→data_share、destruct
   assert.equal(v4.action, 'hold', '自定义旗命中出卡')
 })
 
-test('R2.11: raiseFenceCard——围栏拒绝转知情卡（可视化非许可闸），同 thread pending 去重', () => {
+test('R2.11/r27: raiseFenceCard——围栏拒绝转知情卡（仅告知无可批准态），同 thread pending 去重', () => {
   makeHome()
   const eng = createApprovalEngine({})
   const r1 = eng.raiseFenceCard({ threadId: 't-1', sessionId: 'session-t1', sample: 'cannot write "C:/Users/x/secret.txt": denied' })
@@ -151,15 +151,18 @@ test('R2.11: raiseFenceCard——围栏拒绝转知情卡（可视化非许可�
   const rec = readLedger()?.approvals?.[r1.approvalId]
   assert.equal(rec?.type, 'high_risk_op')
   assert.equal(rec?.status, 'pending')
-  assert.match(rec?.summary ?? '', /FS_SANDBOX_DENIED/)
+  assert.match(rec?.summary ?? '', /没有批准放行通道/, 'r27：卡面写明仅告知无批准通道')
   // 同 thread pending 去重
   const r2 = eng.raiseFenceCard({ threadId: 't-1', sessionId: 'session-t1', sample: 'again' })
   assert.equal(r2.deduped, true)
   assert.equal(r2.approvalId, r1.approvalId)
   assert.equal(eng.pendingCount(), 1, '去重不出第二张')
-  // decide 走既有状态机
-  const ok = eng.decide(r1.approvalId, 'approved', { via: 'test' })
-  assert.equal(ok.ok, true)
+  // r27：fence 卡没有可批准态——approved 引擎硬拦（pending 不变），拒绝合法
+  const blocked = eng.decide(r1.approvalId, 'approved', { via: 'test' })
+  assert.equal(blocked.ok, false, 'r27：fence 卡批准被引擎硬拦')
+  assert.equal(eng.getApproval(r1.approvalId).status, 'pending', '硬拦后保持 pending（无放行）')
+  const rejected = eng.decide(r1.approvalId, 'rejected', { via: 'test' })
+  assert.equal(rejected.ok, true, '拒绝（知道了）=合法终态')
   const r3 = eng.raiseFenceCard({ threadId: 't-1', sessionId: 'session-t1', sample: 'post-decide' })
   assert.equal(r3.deduped, false, '已决后新拒绝可再出卡')
 })

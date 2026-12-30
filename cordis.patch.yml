@@ -19,8 +19,12 @@
         approvalGate: 'on'
         # Rev.2.11 例外清单（2026-12-29 用户裁定「特殊情况再批准」）：默认全直通
         # （围栏内没有需要人裁决的动作）；信封显式带下列任一真值字段才出卡。
-        # 三类例外=①信封显式标记（本清单）②围栏拒绝转知情卡（FS_SANDBOX_DENIED，
-        # 引擎内置）③配对/信任变更（pair 服务自带）。整行覆盖可增删旗名。
+        # 三类例外=①信封显式标记（本清单）②围栏拒绝转知情卡（FS_SANDBOX_DENIED/
+        # a2a-fence，引擎内置）③配对/信任变更（pair 服务自带）。整行覆盖可增删旗名。
+        # r27（2026-12-30 用户裁定「拒绝就是拒绝，无批准放行通道」）：其中
+        # outside_workspace_data（卡面=数据共享）与围栏知情卡没有可批准态——
+        # decide() 引擎层硬拦 approved，UI 只出拒绝面；涉及工作区外数据的请求
+        # 只能拒绝（信封归档+对端收到拒绝终态）或到期自动作废。
         gateExceptionFlags: ['high_risk_op', 'destructive', 'outside_workspace_data']
         # 分级日志（2026-12-29 日志系统深化）：debug|info|warn|error，默认 info。
         # stdout：info/warn→console.warn('[a2a-log] …')，error→console.error；debug 只落文件。

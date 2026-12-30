@@ -6,8 +6,11 @@
 
 ## 0. 结论一句话
 
-外部协作智能体的全部执行面收敛为「对外工作区内的文件读写」：写/编辑有机制围栏
-（fs-sandbox 按会话 cwd fence），读为 harness 现状的无边界（无配置可关，见 §3.1）；
+外部协作智能体的全部执行面收敛为「对外工作区内的文件读写」：写/编辑有宿主机制围栏
+（fs-sandbox 按会话 cwd fence）+ 插件层围栏（§1.6，越界与升格一律 deny 无批准通道）；
+读在宿主侧无围栏（三版本明文 read pass-through），由插件层 pre-execute 读围栏补位
+（白名单=对外工作区+随信附件目录）；工作区外读写没有任何「批准放行」路径
+（宿主 sandbox_permissions 升格链在 edge 会话被 §1.6 硬关闭；data_share/围栏卡无可批准态）。
 shell、宿主搜索、技能加载、子智能体派生、网络抓取五个执行面整行不在预设。
 
 ## 1. 强制层（机制保证，不依赖模型服从）
@@ -163,11 +166,53 @@ shell、宿主搜索、技能加载、子智能体派生、网络抓取五个执
   注册/释放在插件构造/stop 成对（`workspace_info_tool` 日志事件；服务缺席=工具
   缺席，不假装可用）。
 
+### 1.6 隔离围栏（r27，2026-12-30 用户裁定「只能在专属对外工作区工作；不允许弹批准」）
+
+- **载体 = 宿主公开 waterfall `tools/pre-execute`**（三版本均在：$DSH/dsh-tools
+  lib/index.js:3321 / Desktop rc.2 同位 / NEXT lib/shared-DQyaYz78.js:1461），
+  插件 startIsolationGuardWatch 注册（lib/index.js），只对 edge 会话
+  （presetOwnsSession：钉存置顶 + 线程账本绑定）生效，用户自己会话零干预。
+  deny 发生在 dispatch 之前——工具体不执行，`approveEscalation` 永不触达，
+  宿主升格批准卡永不弹出。stop() 与守卫 disposer 成对释放。
+- **P0-1 升格链关闭**：任何 edge 会话工具调用带 `sandbox_permissions` 或
+  `justification` → deny（按参数签名判定，不按工具名，未来可升格工具自动覆盖）。
+  背景：宿主 tool-fs 在 fs-sandbox 挂载时给 write/edit(/apply_patch) schema
+  自动加升格字段（dsh-tool-fs lib/index.js:562/712），deny 文本 `[sandbox:
+  escalation available…]` 引导模型带旗重试（dsh-sandbox escalationHintMarker）；
+  重试会经 approveEscalation → dsh-user-approval（dsh-base cordis.patch.yml:258
+  全局注册）→ dsh-client-ui-approval answerer（client.js:355 `$on
+  "approval/request"`）在会话 composer 出「允许一次」卡，allowed-once 后
+  checkedTarget 对 danger-full-access 原样放行 = 工作区外写真实执行。本守卫
+  把这条链在 edge 会话整段关闭（isolation_guard_deny 事件 + 围栏知情卡）。
+- **P1-1 读围栏**：edge 会话 `read` / `read_image` 目标路径必须 contain 于
+  白名单 {对外工作区 <dataDir>/a2a-workspace, 随信附件目录 <dataDir>/a2a-files}
+  （pathContainmentVerdict：最深存在祖先 realpath 归一 + 词边界前缀 contain，
+  win32 大小写不敏感；与宿主 dsh-fs-sandbox isPathUnder 同语义等级）。越界
+  deny 文本 `[a2a-fence: read denied …]`。**残余=TOCTOU 同宿主 fence 级别**
+  （可信代码路径检查非内核边界，见 §3.4）；legacy 2.0.4（dsh 0.1.2）无该
+  waterfall → 守卫不生效（降级申报，persona 软约束兜底）。
+- **P1-2 写收窄**：edge 会话 `write`/`edit`/`apply_patch` 目标必须 contain 于
+  对外工作区——**模型调用面的平台临时目录写也 deny**（宿主 writableRoots
+  原语义不变，本层只对 edge 收紧）；普通写路径在宿主 fence + 本层双围栏。
+  fail-closed：路径归属判定内部异常=deny（isolation_guard_deny code=
+  path_check_failed）；非 edge 会话内部异常=next() 放行回宿主语义。
+- **拒绝终态（P0-2/P0-3）**：①例外旗 `outside_workspace_data`（data_share 卡）
+  与 ②围栏知情卡（threadKey `fence:` 前缀）**没有可批准态**——approval-engine
+  decide() 引擎层硬拦 approved 迁移（approval-engine.mjs），UI 双渲染器
+  （ApprovalCard / fallbackApprovalCard）不渲染批准按钮；data_share 只能拒绝
+  （信封归档 + 对端收到拒绝终态标注）或 TTL 到期自动作废；fence 卡确认后归档。
+  升格 deny 的围栏卡由守卫直接 raiseFenceCardForSession 出卡（thread 去重），
+  scanFenceDenials 扫描面扩展匹配 `[a2a-fence:` 标记。
+
 ## 2. 提示词层（非强制，模型可违反）
 
 - persona prefix 边界声明：「不主动探查、汇总或泄露本机文件系统细节；协作任务需要的
   本机信息以信件正文与随信产物为准」（cordis.patch.yml / deploy/patch-fragment.yml
   persona prefix）。此为软约束；机制边界见 §1。提示词不写死显示名（动态值，用户可自定义）。
+- **隔离边界声明（r27，2026-12-30）**：persona 追加「只能在专属对外工作区及其随信
+  附件目录内读写；工作区外任何读写都会被围栏直接拒绝且没有批准通道——被拒时如实
+  说明，不要换路径重试或绕过」。软约束，与 §1.6 机制围栏互补（legacy 0.1.2 宿主
+  无 pre-execute waterfall 时仅存此软层）。
 - **联系人簿摘要只读注入（2026-12-29 联系人感知单）**：每轮自动触发上下文（nudge）
   附联系人摘要（名称/设备尾号/信任状态/最近协作时间），零联系人也注入一行如实声明
   ——只读，插件不提供任何写簿工具；R5 联系人簿 UI 视图（用户侧）不受影响。
@@ -181,17 +226,22 @@ shell、宿主搜索、技能加载、子智能体派生、网络抓取五个执
 
 ## 3. 残余风险与后续（如实申报）
 
-1. **读无边界（harness 现状，无配置可关）**：SandboxedFileSystem 明文 "Reads pass
-   through untouched: every mode permits reading"（`$DSH/.../dsh-fs-sandbox/lib/index.js:69-72`）。
-   tool-fs read/read_image 与写围栏不同源，模型可读宿主任意绝对路径。缓解 = 已剔除
-   search/skill/bash 等发现与执行放大面；彻底关闭需 harness 提供 read confinement
-   ——**等合流期接入**。
-2. **平台临时目录在写白名单内**（/tmp、os.tmpdir()，dsh-sandbox writableRoots）——
-   原生语义（mkstemp 族工具依赖），不属本插件可收紧面。
-3. **sandbox/mode 会话事件可升格**：sandbox-policy 支持 session override（sandbox/mode
-   事件投影）与 escalation 提示；FS_SANDBOX_DENIED 映射层会向模型输出升级提示标记
-   （dsh-tool-fs mapError），本预设未声明任何升格/审批插件成员去响应它，升格链路
-   不闭合。若未来 harness 默认开放升格面需复核。
+1. **读围栏为插件层（宿主现状无 read fence，无配置可关）**：SandboxedFileSystem 明文
+   "Reads pass through untouched: every mode permits reading"（`$DSH/.../dsh-fs-sandbox/lib/index.js:69-72`
+   三版本一致）。r27 起由 §1.6 pre-execute 读围栏补位（白名单两目录）——宿主若在
+   合流期提供原生 read confinement，本层读路径部分退役（登记 roadmap）。
+2. **平台临时目录**：宿主 writableRoots 恒含 /tmp、os.tmpdir()（dsh-sandbox
+   writableRoots，mkstemp 族原生语义）——r27 起 edge 会话模型工具的 temp 写已被
+   §1.6 deny；可信内部组件（compaction spill 等）不经模型工具面，不受影响。
+3. **宿主升格面残余（r27 更新，如实申报）**：宿主 FS_SANDBOX_DENIED 映射文本仍含
+   `[sandbox: escalation available — retry … sandbox_permissions …]` 提示
+   （dsh-sandbox escalationHintMarker，宿主文本不可由插件改写）——模型可能按提示
+   带旗空试一次，被 §1.6 deny（1-2 跳浪费，无安全影响）。**勘误**：本文件旧版
+   §3.3 申报「升格链路不闭合」与事实相反——Desktop/NEXT 带客户端 UI 时
+   approval answerer（dsh-client-ui-approval `$on approval/request`）可达，批准卡
+   历史上可真实放行工作区外写（allowed-once）；该链路自 r27 起在 edge 会话被
+   硬关闭（§1.6），普通用户会话不受影响。legacy 2.0.4（0.1.2）宿主升格面未真机
+   验证（本机无 0.1.2 实体），按「守卫不生效」降级申报。
 4. **TOCTOU 缝隙**：fs-sandbox 自述 containment 非 kernel 边界，祖先 symlink 竞态被
    缩窄但接受（`$DSH/.../dsh-fs-sandbox/lib/index.js:73-76`）——harness 威胁模型内，
    不在插件层修。
