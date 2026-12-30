@@ -541,7 +541,8 @@ test('R7: 对稿重刻静态面——prototype-v2 视觉件类在案（dtabs/dta
   }
   assert.ok(SRC2.includes('发起'), 'Rev.2.12 收发分 tab：发起 tab 在案')
   assert.ok(SRC2.includes('接收'), 'Rev.2.12 收发分 tab：接收 tab 在案')
-  assert.ok(SRC2.includes("useState('out')"), '发优先：默认 tab=发起')
+  assert.ok(SRC2.includes("initialQueueTab(localStorage)"), '发优先：默认 tab=发起（r26 D2：localStorage 恢复上次选择）')
+  assert.ok(SRC2.includes("QUEUE_TAB_KEY = 'a2a.queue.tab'"), 'r26 D2：队列 tab 选择持久化键在案')
 })
 
 test('R8: 树=纯文件夹视图（2026-12-29 P0 再裁定）——folder 全藏（含自家 pinned 子行），顶层野行补藏，会话行不落工作区区', () => {

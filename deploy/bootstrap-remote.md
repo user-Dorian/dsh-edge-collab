@@ -199,7 +199,7 @@ netsh advfirewall firewall add rule name="node.exe LAN collab (TCP in)" dir=in a
 
 ## 5. 配对与协作
 
-1. 双端都开「智能体会话 → 资源中心 → 发现（附近智能体）」：应看到对端（displayName/能力/版本/指纹）。
+1. 双端都开「侧栏底部 **资源中心** → 发现（附近智能体）」：应看到对端（displayName/能力/版本/指纹）。
 2. 一侧点行内「配对」；另一侧工作台待办出现**配对审批卡**。
 3. **指纹带外比对（TOFU，必做）**：核对卡上「对端指纹」与对端「发现页本机指纹」逐字符一致——无误才批准。
 4. 批准后双向 `authorized`，双方联系人簿互见，即可在协作线程互发消息。
@@ -209,7 +209,14 @@ netsh advfirewall firewall add rule name="node.exe LAN collab (TCP in)" dir=in a
 - **撤销（revoked）后停止投递重试**：对端撤销配对后，本侧（仍记 authorized）outbox 中的待投信封首次收到 HTTP 401/403（`invalid_credential`/`trust_revoked`/`unauthorized`）即按终态处理：同步标记该 peer `revoked`、清空其 outbox、记一条 `dispatch_rejected`（warn，`httpStatus/retryable=false/revoked`），不再按 `flushIntervalMs` 周期重试或刷 `dispatch_failed`/`http_auth_failed` 告警；网络错误与 5xx 仍按原策略重试（`retryable=true`）。对端撤销后本侧新发信也会因信任态 `revoked` 被拒投（`untrusted_target`）。
 - **quiet_close 时效**：生命周期轮询自适应节拍——有 open 线程时短拍（`≤ half quietCloseMs`，上限 1s、下限 250ms），无 open 线程回退 20s 空闲拍；线程新建/活跃（入站/发信）即时切短拍。故默认 90s（`quietCloseMs` 可配，下限 1s）的静默收口在 `quietCloseMs + ~1–2s` 内完成，不再受固定 20s 轮询拖到 9–11s。
 
-### 5.1 审批门语义（Rev.2.11，默认直通 + 例外出卡）
+### 5.1 侧栏入口与资源中心位置（r26 定案，2026-12-30）
+
+- **资源中心入口=侧栏底部常驻**（用户裁定 H6）：入口为侧栏底部 action 区的行式按钮（与宿主「更多」同容器同层：Desktop 2.0.18 结构探测 `_settingsArea`/`_footArea`，插在「更多」之上；旧宿主无该容器时以自绘 dock（`margin-top:auto`）钉在侧栏根底部）。点行=向上弹出资源菜单（发现/能力声明/对外工作区/记忆与知识库），菜单项=右栏资源视图。收起态=36×36 纯图标居中，同样贴底。树区/中区不放资源入口（智能体会话空态卡内有「侧栏底部资源中心」指引文案）。
+- **edge 语境中心面**（当前会话=对外专属会话时）：新会话 hero 换为协作品牌面（标题「对外协作会话」+ 本侧身份 chip + 标语，composer 区轻度 accent 渐变 tint），宿主「探索未至之境/预览版/鱼 logo」与 工作区/预设 两个下拉（不可更改=不显示）、composer 权限选择器（对外预设权限固定）一并隐藏；标准会话全部原样。
+- **对外工作区对用户 UI 隐藏**（受保护工作区）：新建会话工作区选择器等选择面不出现「对外工作区」选项（内部智能体经全局工具 `a2a_edge_workspace_info` 知晓并谨慎读写，见上文「内部智能体知晓对外工作区」；数据面另有新建守卫拦截 startSession 落点，双保险）。
+- **右栏默认宽度收窄**：仅插件右栏面（对外工作台/联系人协作/资源中心）在场且宿主右栏宽度=出厂默认（视口×45%）时收窄 20% 给主会话让空间；用户拖拽调整过的宽度不干预（宿主分裂柄原样可用）。
+
+### 5.2 审批门语义（Rev.2.11，默认直通 + 例外出卡）
 
 `approvalGate: 'on'`（缺省）下，**一般任务全程零卡片**：智能体围栏内的对话/问答/任务执行/结果回复直接处理。仅三类例外出卡：
 1. 信封显式携带例外旗（`gateExceptionFlags` 默认 `high_risk_op` / `destructive` / `outside_workspace_data`，a2a 块用 `a2a_<flag>: true`、裸 `<flag>: true` 别名或 `a2a_exception_flags` 声明；旗名须为标识符且不得是信封保留键 `id/from/to/threadId/attachments/noReply/ts` 等）；
@@ -220,7 +227,7 @@ netsh advfirewall firewall add rule name="node.exe LAN collab (TCP in)" dir=in a
 
 ## 6. approvalGate 开关（审批闸旁路）
 
-端侧部署缺省 `approvalGate: 'on'`：按 Rev.2.11 语义=**默认全直通、例外清单命中才出卡**（见 §5.1；不是「外部请求一律审批」）。例外清单可用 `gateExceptionFlags` 按需增删（整行覆盖该键：显式数组**原样生效，不再与默认并集**；传 `[]` 即清空默认三类、全部直通）。未配置该键时才使用默认清单。
+端侧部署缺省 `approvalGate: 'on'`：按 Rev.2.11 语义=**默认全直通、例外清单命中才出卡**（见 §5.2；不是「外部请求一律审批」）。例外清单可用 `gateExceptionFlags` 按需增删（整行覆盖该键：显式数组**原样生效，不再与默认并集**；传 `[]` 即清空默认三类、全部直通）。未配置该键时才使用默认清单。
 
 若某台设备的部署形态确定要走**完全自动应答**（连例外卡也不出、无人类在侧盯待办），在该设备用户层 cordis.patch.yml（或 --patch 覆盖层）的 `edge-collab` 行 config 里加一行：
 

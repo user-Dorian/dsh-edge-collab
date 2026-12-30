@@ -2,10 +2,11 @@
 //   SB-6 空态卡片自绘（bhn1Oq_sessionOverflowButton 真件 hash 跨版本死类 →
 //        Desktop 2.0.18 实拍裸奔：文案无容器/溢出宽度/字号突兀）→ a2a-sb-empty
 //        token 卡片（muted 居中/16px 内边距/圆角/word-break 不溢出）；
+//        r26 H6 更新：卡文案内嵌「侧栏底部资源中心」指引（空态不放裸按钮）。
 //   SB-7 同根因空态段其余裸奔面：发起新会话行（a2a-newthread-entry）+
 //        陈旧帧尾注（a2a-stale-note）；
-//   SB-8 资源中心置底按钮/菜单项自绘（hHd-Xa_panelRow 同根因死类）→
-//        a2a-res-btn / a2a-res-item（全宽/圆角/浅背景/hover 显色），行为零变化。
+//   SB-8 资源中心入口（r26 H6 定案：移驻侧栏底部 action 区行式入口
+//        a2a-res-row，行为零变化；菜单项=a2a-res-item 原样）。
 // 兼容性硬约束：空态段渲染与新增 CSS 规则零宿主 hash 前缀；色值全走 token
 // （var(--dsw-*/--a2a-*)，rgba/hex 只许 deepest fallback）。
 import { test } from 'node:test'
@@ -33,7 +34,7 @@ test('r25 SB-6[empty]: 真空态 → a2a-sb-empty 卡片承载文案，类零宿
   ui.sbRender({ items: [] }, { self: { deviceId: 'SELF' }, contacts: [] })
   const cards = findNodes(ui.SB.listEl, (n) => String(n.className) === 'a2a-sb-empty')
   assert.equal(cards.length, 1, '空态卡片恰一个（a2a-sb-empty）')
-  assert.match(cards[0].textContent, /还没有外部智能体联系人——附近的智能体被发现\/配对后会出现在这里。/, '空态文案原样在场')
+  assert.match(cards[0].textContent, /还没有外部智能体联系人——在侧栏底部「资源中心」可发现附近的智能体，被发现\/配对后也会出现在这里。/, '空态文案原样在场（r26 H6：内嵌底部资源中心指引）')
   assert.ok(!HASH_PREFIX.test(String(cards[0].className)), '卡片类零宿主 hash 前缀（死类根因不回归）')
 })
 test('r25 SB-6[unavail]: 数据面故障拍 → 同卡片承载「暂不可用」（禁静默降级语义保持）', () => {
@@ -68,18 +69,24 @@ test('r25 SB-7: 发起新会话行=自有类（入口/点击语义不变）；�
   assert.equal(notes[0].attrs['data-a2a-stale-note'], '1', '尾注防重标记不变（sbRefresh 单行判据）')
 })
 
-// ═══════════════ SB-8：资源中心按钮/菜单项自绘（结构+行为零变化）═══════════════
-test('r25 SB-8: 资源中心按钮=自有类 a2a-res-btn/菜单项=a2a-res-item，行为接线不变', () => {
-  assert.ok(SRC.includes("sbEl('button', 'a2a-res-btn')"), '置底按钮=自有类')
+// ═══════════════ SB-8：资源中心底部行入口/菜单项自绘（r26 H6 结构升级，行为零变化）═══════════════
+test('r25 SB-8 (r26 H6): 资源中心入口=侧栏底部行 a2a-res-row/菜单项=a2a-res-item，行为接线不变', () => {
+  assert.ok(SRC.includes("sbEl('button', 'a2a-res-row')"), '底部入口=行式自有类（r26 H6：agentview 裸按钮位撤除）')
+  assert.ok(!SRC.includes("sbEl('button', 'a2a-res-btn'"), '旧 agentview 裸按钮类不复存在（双入口不一致根因不回归）')
   assert.ok(SRC.includes("sbEl('button', 'a2a-res-item', en.name)"), '菜单项=自有类')
   assert.ok(!SRC.includes("sbEl('button', 'hHd-Xa_panelRow'"), '渲染调用零 hHd-Xa_ 裸 hash（跨版本死类根因不回归）')
   assert.ok(!SRC.includes("sbEl('div', 'bhn1Oq_sessionOverflowButton'"), '空态段渲染零 bhn1Oq_sessionOverflowButton 死类')
+  // 挂载点：宿主底部 action 容器结构探测（_settingsArea/_footArea），fallback=自绘 dock 钉底
+  assert.ok(SRC.includes('[class*="_settingsArea"]') && SRC.includes('[class*="_footArea"]'), '宿主底部 action 容器结构探测（与「更多」同层）')
+  assert.ok(SRC.includes("data-a2a-sb-dock") || SRC.includes("'data-a2a-sb-dock'"), 'fallback 自绘 dock 锚点在案（margin-top:auto 钉底）')
   // 行为零变化：点行=菜单开合；菜单项=关菜单+右栏资源视图
   assert.ok(SRC.includes("menuBtn.addEventListener('click'"), '按钮点击接线在场')
   assert.ok(SRC.includes("item.addEventListener('click', () => { resMenuClose(); openResView(en); })"), '菜单项点击=关菜单+openResView（资源视图行为不变）')
   assert.ok(SRC.includes("menuBtn.setAttribute('data-a2a-res-menu', '')"), '收起态判定锚点 data-a2a-res-menu 不变')
   assert.ok(SRC.includes("sbEl('span', 'a2a-res-menu-label', '资源中心')"), 'label span 不变（收起态藏 label 规则依赖）')
   assert.ok(SRC.includes('menuIc.innerHTML = GLYPHS.resource;'), '图标 glyph 注入在场（图标+文字与宿主行一致）')
+  // agentview 内不再创建资源块（r26 H6：树区只放会话内容）
+  assert.ok(!/root\.appendChild\(res\)/.test(SRC), 'agentview root 不再 appendChild 资源块')
 })
 test('r25 SB-8[glyph]: resource glyph=shape 级显式 stroke currentColor + fill=none（SB-4 纪律）', () => {
   const m = /resource: '(<svg [^']+)',/.exec(SRC)
@@ -103,8 +110,10 @@ for (const [name, sel, need] of [
   ['发起新会话行', '.a2a-newthread-entry', ['width:100%', 'cursor:pointer', 'padding-left:calc(var(--dsh-workspace-indent', 'color:var(--dsw-alias-state-business-primary']],
   ['发起新会话行 hover', '.a2a-newthread-entry:hover', ['background:var(--dsw-alias-interactive-bg-hover']],
   ['陈旧尾注', '.a2a-stale-note', ['font-size:11px', 'text-align:center', 'border-top:.5px solid var(--dsw-alias-border-l3)']],
-  ['资源按钮', '.a2a-res .a2a-res-btn', ['width:100%', 'min-height:30px', 'border-radius:8px', 'border:1px solid var(--a2a-border-muted)', 'background:var(--dsw-alias-bg-layer-2', 'text-align:left']],
-  ['资源按钮 hover', '.a2a-res .a2a-res-btn:hover', ['background:var(--dsw-alias-interactive-bg-hover', 'border-color:var(--a2a-border)', 'color:var(--dsw-alias-label-primary']],
+  ['底部入口行', '.a2a-res-row', ['width:100%', 'min-height:30px', 'border-radius:8px', 'text-align:left', 'color:var(--dsw-alias-label-secondary']],
+  ['底部入口行 hover', '.a2a-res-row:hover', ['background:var(--dsw-alias-interactive-bg-hover', 'color:var(--dsw-alias-label-primary']],
+  ['底部入口行 active', '.a2a-res-row:active', ['background:var(--dsw-alias-interactive-bg-active']],
+  ['自绘 dock', '.a2a-sb-dock', ['margin-top:auto', 'flex:none']],
   ['资源菜单项', '.a2a-res-menu .a2a-res-item', ['width:100%', 'text-align:left', 'color:var(--dsw-alias-label-secondary']],
   ['资源菜单项 hover', '.a2a-res-menu .a2a-res-item:hover', ['background:var(--dsw-alias-interactive-bg-hover']],
 ]) {
