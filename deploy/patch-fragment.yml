@@ -63,6 +63,12 @@
         # multicastTTL: 1
         # announceIntervalMs: 5000
         # peerTtlMs: 15000
+        # bindInterface: 'auto'     # r19：'auto'=自动选卡（排除 TUN/虚拟网卡——tun/tap/
+                                  # wintun/mihomo/clash/utun/loopback/vEthernet/Hyper-V/
+                                  # WSL/vmware/virtualbox/docker/tailscale 名称与 127.*、
+                                  # 169.254.*、198.18.0.0/15 地址双层过滤，物理网卡评分优先）；
+                                  # 显式网卡名（大小写不敏感）或 IPv4 覆盖自动算法——全虚拟
+                                  # 环境（Clash TUN 等）时用它钉物理网卡。
         # ── P3 数据面（选型 9）───────────────────────────────────────────────
         # pairPort 0 = OS 分配（经发现广播携带，同机双实例天然不冲突，终审 N2）。
         # pairPort: 0

@@ -5,10 +5,30 @@
 ## 1. 前置
 
 - 两台设备**同一局域网**（同网段；发现用 UDP 组播 224.100.10.10:50311，TTL=1 不出路由器）。
+- **代理/虚拟网卡注意（r19，2026-12-30）**：Clash/Mihomo 等 TUN 虚拟网卡（`198.18.0.1`，RFC 2544 基准段）会排在系统网卡枚举首位——插件自动选卡已按名称（tun/tap/wintun/mihomo/clash/utun/loopback/vEthernet/Hyper-V/WSL/vmware/virtualbox/docker/tailscale…）与地址（`127.*` / `169.254.*` / `198.18.0.0/15`）双层排除，并优先 eth/wlan/wi-fi/以太网 物理网卡。全部候选被判定虚拟时回退旧口径并打 warn `discovery_iface_only_virtual`（列出候选与排除原因，不静默）；此时建议关闭代理 TUN 模式或用配置 `bindInterface: '<网卡名或IPv4>'` 显式指定物理网卡（显式配置优先于自动算法；`discovery_iface_bind` 事件携带完整排除清单/候选/显式标记）。
 - 两台都装 dsh web profile（`dsh --profile web` 可启动）。
 - 第二台设备已装 node ≥ 20（dsh 自带则免）。
 
 ## 2. 安装（dsh 原生 bundle，安装即生效）
+
+### GUI 安装（推荐 Desktop 用户）
+
+DSH Desktop「插件」页原生支持本地路径 / GitHub 仓库安装（inspect 只检查 `package.json` + `dsh.bundle`，不查 private）：
+
+1. 打开 Desktop 侧栏「**插件**」页 →「**添加插件**」。
+2. 输入框填以下任一：
+   - **GitHub 镜像仓库地址**：`https://github.com/user-Dorian/dsh-edge-collab`（公开仓库，分支 `main`，仓库根 = 插件根）
+   - **本地绝对路径**：clone 后的插件目录，如 `D:/path/to/dsh-edge-collab`
+3. 确认安装，Desktop 自动落 profile 依赖并写 `dsh.profile.bundles`。
+
+注意事项：
+
+- 本地路径必须是**盘符开头的绝对路径**（相对路径会被拒）。
+- 市场/搜索框**搜不到**本插件（未发布），属预期；直接粘贴地址/路径。
+- 非 desktop profile 安装后会提示**重启后生效**；desktop profile 走 patchReload **即时热生效**。
+- Desktop 走自带 dsh CLI 与依赖物化，装/启前确认 PATH 有 `pnpm`（同下方 CLI 注意）。
+
+### CLI 安装
 
 插件已带 `dsh.bundle` 声明（cordis.patch.yml），走 dsh 原生安装通道，**普通启动免任何旗标**：
 
@@ -128,12 +148,12 @@ dsh --profile web --host 127.0.0.1 --port 18971 --no-open
 
 插件在 edge services 启动后**异步触发一次**防火墙入站自动配置（`lib/firewall.mjs`，不阻塞启动）：
 
-- **探测（detect）**：PowerShell `Get-NetFirewallRule -Direction Inbound -Action Allow` + `Get-NetFirewallApplicationFilter` / `Get-NetFirewallPortFilter` 输出 JSON；匹配条件=已启用 + 入站 + Allow + `Program` 规范化路径等于当前 `process.execPath`（大小写/斜杠/引号无关；只按 `execPath` 匹配——Windows 上即 `node.exe`，Electron 宿主下即 electron/dsh 可执行文件本身，不匹配 `argv[0]`）+ Profile 覆盖 **Private 且 Public**（或 `Any`）+ 协议 `Any`。已有规则直接跳过（`firewall_rule_present`，不改不删）。
+- **探测（detect）**：主通道 PowerShell `Get-NetFirewallRule -Direction Inbound -Action Allow` + `Get-NetFirewallApplicationFilter` / `Get-NetFirewallPortFilter` 输出 JSON（locale 无关）；超时上限 **30s**（r19：15s 在规则多的机器上会让逐规则 cmdlet 往返超时——真机 r18 实测 33.5s 双超时导致假阴性）。PowerShell 超时/失败/解析失败时**降级 netsh 文本解析**（r19）：`netsh advfirewall firewall show rule name=all verbose` 单进程快（真机 <1s），双语字段解析 zh-CN（规则名称/已启用/方向 入/操作 允许/配置文件 专用,公用/程序/协议 任何）与 en-US（Rule Name/Enabled/Direction/Action/Profile/Program/Protocol）；输出无法识别（未知本地化）= 中性结论，不据此判缺失。匹配条件=已启用 + 入站 + Allow + `Program` 规范化路径等于当前 `process.execPath`（大小写/斜杠/引号无关；只按 `execPath` 匹配——Windows 上即 `node.exe`，Electron 宿主下即 electron/dsh 可执行文件本身，不匹配 `argv[0]`）+ Profile 覆盖 **Private 且 Public**（或 `Any`）+ 协议 `Any`。已有规则直接跳过（`firewall_rule_present`，不改不删）。
 - **补规则（add）**：缺失时执行
   `<netsh.exe> advfirewall firewall add rule name="dsh-edge-collab (<basename>)" dir=in action=allow program="<process.execPath>" enable=yes profile=private,public protocol=any`。
   - 管理员会话直接成功；
   - 失败（通常缺管理员）→ **弹一次 UAC 提权**：`powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "Start-Process -FilePath 'netsh.exe' -ArgumentList '...' -Verb RunAs -Wait -WindowStyle Hidden"`；
-  - 添加后**二次 detect 确认**（不轻信退出码）；成功记 info `firewall_rule_added`（`ruleName/program/profile/method`），失败记 warn `firewall_rule_missing`（`reason/needsAdmin/program/error`，绝不静默、不抛崩启动）。
+  - 添加后**二次 detect 确认**（不轻信退出码）；成功记 info `firewall_rule_added`（`ruleName/program/profile/method/via`）；确认通道超时/失败但 add/提权已成功执行 → **中性 warn `firewall_rule_verify_timeout`**（r19：不断言缺失——规则很可能已生效，请按 §4.2 人工核验；真机 r18 曾因 15s 双超时把加成功的规则误报成 missing）；`firewall_rule_missing`（`reason/needsAdmin/program/error`）**仅在 add/提权明确失败或二次 detect 明确返回未命中时记**，绝不静默、不抛崩启动。
 - **幂等**：已有同名或已覆盖规则不重复添加；不删改现有规则。
 - **禁用开关**（任一即跳过）：
   - 配置 `cfg.firewallAutoConfig: false`；
@@ -167,7 +187,7 @@ netsh advfirewall firewall add rule name="node.exe LAN collab (UDP in)" dir=in a
 netsh advfirewall firewall add rule name="node.exe LAN collab (TCP in)" dir=in action=allow program="C:\users\<you>\apps\nodejs\node.exe" protocol=tcp remoteip=localsubnet
 ```
 
-自查顺序：档位 → 规则 → 双端 `announceGroup/announcePort` 是否一致（缺省一致；覆盖键清单见 `deploy/patch-fragment.yml` 注释）→ 双端是否钉到同一物理网卡（启动日志 `[a2a-discovery] binding LAN interface …` 可见；**「互相看不见」的头号线索就是这两行日志选了不同网卡**，findings §Q3）。
+自查顺序：档位 → 规则 → 双端 `announceGroup/announcePort` 是否一致（缺省一致；覆盖键清单见 `deploy/patch-fragment.yml` 注释）→ 双端是否钉到同一物理网卡（启动日志 `[a2a-discovery] binding LAN interface …` 与 `discovery_iface_bind` 事件可见，事件携带**排除清单/候选/显式配置标记**——TUN/虚拟网卡（Clash/Mihomo 198.18.0.1 等）会被名称+地址双层排除，全虚拟时打 warn `discovery_iface_only_virtual` 并回退，此时用配置 `bindInterface` 显式指定；**「互相看不见」的头号线索就是这两行日志选了不同网卡**，findings §Q3）→ 日志出现 `firewall_rule_verify_timeout`（add 已执行、提权成功但确认超时，中性事件）时用上面 ③ 的命令人工核验规则是否已在。
 
 ## 5. 配对与协作
 
@@ -206,7 +226,7 @@ off = 审批闸旁路：一切 peer 信件不再出卡停靠（含例外旗信�
 
 | 症状 | 先查 |
 |---|---|
-| 发现列表空 | 第 4 节防火墙三步；启动日志 `firewall_rule_present/added/missing`（missing 看 `needsAdmin`/`error`，UAC 取消则手动补或重启）；启动日志网卡绑定行；组播组/端口两端是否一致 |
+| 发现列表空 | 第 4 节防火墙三步；启动日志 `firewall_rule_present/added/verify_timeout/missing`（`verify_timeout`=规则大概率已生效、按 §4.2 人工核验；missing 看 `needsAdmin`/`error`，UAC 取消则手动补或重启）；启动日志网卡绑定行（`discovery_iface_only_virtual`=只有虚拟网卡被回退使用，看排除清单并关代理 TUN 或设 `bindInterface`）；组播组/端口两端是否一致 |
 | 配对按钮报「不在发现缓存」 | 对端 announce 过期（15s TTL），等下一拍或查对端进程是否存活 |
 | 批准后仍收不到消息 | 双端信任态是否 `authorized`（发现页行内徽标）；对端 pairPort 是否被本机防火墙 TCP 拦（同第 4 节，TCP 规则也要） |
 | 消息发出但时间线一直「已发出」 | outbox 待转发→数据面投递失败，看 `a2a.log` 中该 envelopeId 的 `dispatch_failed`（httpStatus/retryable/reason/attempt）与 `peer_send_failed` |
@@ -267,9 +287,10 @@ off = 审批闸旁路：一切 peer 信件不再出卡停靠（含例外旗信�
 
 | 码 | 级 | 关键字段 | 含义 |
 |---|---|---|---|
-| firewall_rule_present | info | ruleName/program/profile/matchRule | 已存在覆盖当前程序（入站 Allow + Private&Public/Any + 协议 Any）的规则，跳过添加 |
-| firewall_rule_added | info | ruleName/program/profile/method(direct\|elevated)/matchRule/durationMs | 已添加规则且二次 detect 确认成功（method=elevated 表示经一次 UAC 提权） |
-| firewall_rule_missing | warn | reason/needsAdmin/program/ruleName/error/durationMs | 自动配置未能确认规则存在（直接 add 失败 + 提权失败/取消，或添加后二次探测仍缺失）；需手动放行，不静默不抛错 |
+| firewall_rule_present | info | ruleName/program/profile/matchRule/via(powershell\|netsh) | 已存在覆盖当前程序（入站 Allow + Private&Public/Any + 协议 Any）的规则，跳过添加（r19：PowerShell 超时时由 netsh 降级通道确认，via=netsh） |
+| firewall_rule_added | info | ruleName/program/profile/method(direct\|elevated)/matchRule/via/durationMs | 已添加规则且二次 detect 确认成功（method=elevated 表示经一次 UAC 提权） |
+| firewall_rule_verify_timeout | warn | ruleName/program/method/addedExitOk/elevatedOk/reason(detect_timeout\|detect_failed\|parse_failed)/via/error/durationMs | **中性事件（r19）**：add（或 UAC 提权）已成功执行但二次确认超时/失败——不断言缺失，规则很可能已生效；按 §4.2 ③ 命令人工核验即可，不触发 missing |
+| firewall_rule_missing | warn | reason/needsAdmin/program/ruleName/error/via/durationMs | 自动配置确认规则**确实**缺失：add/提权明确失败（needsAdmin=true）或二次 detect 明确返回未命中（needsAdmin=false）；需手动放行，不静默不抛错（r19 起确认通道超时不再计入本事件） |
 | firewall_rule_skipped | debug | reason(config_disabled\|env_disabled)/platform/program | 显式配置或环境变量禁用了自动配置（edgeServices:false 与测试上下文静默跳过） |
 | firewall_rule_unsupported | debug | platform/program/ruleName | 非 Windows 平台不执行系统命令，需按 OS 防火墙/UAC 提示手动放行入站 |
 
@@ -329,7 +350,9 @@ off = 审批闸旁路：一切 peer 信件不再出卡停靠（含例外旗信�
 | 码 | 级 | 关键字段 | 含义 |
 |---|---|---|---|
 | discovery_start | info | retryAttempt/announceGroup/announcePort/multicastTTL | start 调用 |
-| discovery_iface_bind | info | ifaceName/ifaceIp/retryAttempt | 绑定所选网卡 |
+| discovery_iface_bind | info | ifaceName/ifaceIp/retryAttempt/explicit/requested/excluded[]/candidates[] | 绑定所选网卡（r19：携带完整选卡决策——排除清单含逐条 name/ip/reason、显式配置标记） |
+| discovery_iface_only_virtual | warn | ifaceName/ifaceIp/excluded[] | 全部候选被判定 TUN/虚拟网卡（名称+地址双层过滤后为空）→ 回退旧口径使用首个非内部 IPv4；不静默，建议关代理 TUN 或设 `bindInterface` 显式指定（r19） |
+| discovery_iface_requested_missing | warn | requested | 配置 `bindInterface` 指定的网卡/IP 在本机不存在 → 回退自动选卡（r19） |
 | discovery_iface_missing | warn | retryAttempt/retryInMs | 无可用物理网卡（退避重试） |
 | discovery_bind_ok | info | ifaceName/ifaceIp/multicastInterfaceSet/multicastTTL | bind+membership 成功 |
 | discovery_socket_error | warn | reason/status(socket_error\|bind_failed\|membership_failed)/retryInMs | socket 错误/绑定失败 |
