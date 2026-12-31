@@ -739,25 +739,30 @@ test('P2-WAKE-NEVER-DIRECT: 唤醒短指令任何时序都不直发——令牌�
   plugin.stop?.()
 })
 
-test('P2-ECHO-EMPTY-TURN: 真人发信 → 活 agent echo 原话后返回 enter 空 messages（锁死：防退回 reject 空壳）+ 信封恰一封 + echo 逐字', async () => {
+test('P2-ECHO-APPEND-TURN: 真人发信 → reject 零模型回合 + 原话经 session.append(surface) 入账 + 信封恰一封（NEXT 改道：不再 inject）', async () => {
   const home = process.env.USERPROFILE
   seedWinContacts(home)
   const base = makeBusCtx()
   const plugin = stubPlugin(base.ctx, home)
+  const appended = []
   const injected = []
-  plugin.sessionController = { ...plugin.sessionController, resolveAgent: async () => ({ inject: (m) => injected.push(m), followup: () => {}, steer: () => {} }) }
+  plugin.sessionController = {
+    ...plugin.sessionController,
+    resolveAgent: async () => ({ session: { append: (type, data, opts) => appended.push({ type, data, opts }) }, inject: (m) => injected.push(m), followup: () => {}, steer: () => {} }),
+  }
   plugin.startContactWindowGate()
   const before = outboxFiles(home).length
   const decision = await base.ctx.waterfall({ agent: { session: { id: WIN_SESSION } } }, 'agent/pre-step', winPayload(1, '联测-C1'), async () => ({ kind: 'enter', messages: [] }))
-  assert.deepEqual(decision, { kind: 'enter', messages: [] }, '空 messages 完成（非 reject 空壳——宿主零模型回合短路）')
+  assert.deepEqual(decision, { kind: 'reject' }, 'reject 终止回合（宿主 blocked，零模型请求零出站）')
   await new Promise((r) => setTimeout(r, 150))
   assert.equal(outboxFiles(home).length, before + 1, '直达信封恰一封')
-  assert.equal(injected.length, 1, '原话经活 agent.inject 恰一次')
-  assert.equal(String(injected[0]?.source?.kind ?? ''), 'user', 'echo source.kind=user（真人气泡）')
-  const echoText = Array.isArray(injected[0]?.content) ? injected[0].content.map((b) => b?.text ?? '').join('\n') : String(injected[0]?.content ?? '')
+  assert.equal(injected.length, 0, '不再 agent.inject（无残留可被宿主 step 2 再 claim）')
+  assert.equal(appended.length, 1, 'session.append 恰一次')
+  assert.equal(appended[0].type, 'user/message', 'append user/message')
+  assert.deepEqual(appended[0].opts, { surfaceOp: 'append' }, 'surfaceOp=append（入账 + 窗内用户气泡）')
+  assert.equal(String(appended[0].data?.source?.kind ?? ''), 'user', 'echo source.kind=user（真人气泡）')
+  const echoText = (appended[0].data?.content ?? []).map((b) => b?.text ?? '').join('\n')
   assert.ok(echoText.includes('联测-C1'), '原话逐字入账')
-  assert.ok(plugin._echoMsgIds.has(injected[0]?.id), 'echo 消息 id 在 echo 名册（宿主 claim 回合零模型回合消费）')
-  assert.ok(!plugin._pluginMsgIds.has(injected[0]?.id), 'echo id 不入 _pluginMsgIds（避免被 _isPluginMsg 放行进模型）')
   plugin.stop?.()
 })
 
@@ -788,9 +793,9 @@ test('P2-INTERLEAVE: 连发两句+两次唤醒交错——用户两句各恰一�
   seedWinContacts(home)
   const base = makeBusCtx()
   const plugin = stubPlugin(base.ctx, home)
-  // 活体桩（真机 11:14 实态：echo via agent.inject 主路）——echo 主路零令牌，
+  // 活体桩（NEXT 改道后主路：echo via session.append surface）——echo 主路零令牌，
   // 唤醒放行不占令牌的断言才测的是主路语义
-  plugin.sessionController = { ...plugin.sessionController, resolveAgent: async () => ({ inject: () => {}, followup: () => {}, steer: () => {} }) }
+  plugin.sessionController = { ...plugin.sessionController, resolveAgent: async () => ({ session: { append: () => {} }, inject: () => {}, followup: () => {}, steer: () => {} }) }
   plugin.startContactWindowGate()
   const wf = (payload, ret) => base.ctx.waterfall({ agent: { session: { id: WIN_SESSION } } }, 'agent/pre-step', payload, async () => ret)
   const before = outboxFiles(home).length

@@ -1,6 +1,9 @@
-// echo 消费回归（NEXT 2.0.32-next 串话 bug）：用户直发原话经 agent.inject 回注后
-// 宿主自起回合 claim 该消息 → 闸必须零模型回合消费（enter+空 messages），不得
-// 走 _isPluginMsg 放行进模型（否则模型看到用户原话后自问自答发出第二封「回复」）。
+// echo 消费回归（NEXT 2.0.32-next 串话 bug，2026-01-01 02:53 真机实锤续修）：
+// ① 用户直发原话不再 inject 进 inbox，改直接 session.append('user/message',
+//    msg, {surfaceOp:'append'}) 入账（窗内原生用户气泡），本回合 reject（宿主
+//    blocked 终止，零模型请求零出站）。
+// ② 残留 echo（旧版 inject 或宿主再 claim）在任何 step（含 step>=2）都必须被
+//    reject 零模型回合消费——不得走 _isPluginMsg 放行进模型（自问自答）。
 // 普通 _pluginMsgIds 消息（followup/report/guard）仍放行 next()。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -76,7 +79,7 @@ function logLines(home, code) {
   return txt.split('\n').filter((l) => l.includes(`"code":"${code}"`)).map((l) => JSON.parse(l))
 }
 
-test('ECHO-CONSUMED: echo 消息 id 在 echo 名册 → enter+空 messages 且不打 pass_injected、零出站', async () => {
+test('ECHO-CONSUMED: echo 消息 id 在 echo 名册 → 任意 step（含 step=2）reject 且不打 pass_injected、零出站', async () => {
   const home = process.env.USERPROFILE
   seedContacts(home)
   const { base, plugin } = makePlugin(home)
@@ -90,12 +93,19 @@ test('ECHO-CONSUMED: echo 消息 id 在 echo 名册 → enter+空 messages 且�
     turn: 1, step: 1, signal: new AbortController().signal, agent: { session: { id: WIN_SESSION } },
   }
   const decision = await base.ctx.waterfall({ agent: { session: { id: WIN_SESSION } } }, 'agent/pre-step', payload, async () => ({ kind: 'enter', messages: ['MODEL'] }))
-  assert.deepEqual(decision, { kind: 'enter', messages: [] }, 'echo 被 claim → 零模型回合消费（非 next 放行）')
+  assert.deepEqual(decision, { kind: 'reject' }, 'echo 被 claim → 零模型回合消费（reject，非 next 放行）')
   assert.equal(outboxFiles(home).length, before, '零出站信封')
+  // NEXT 真机形态：echo 在同一回合 step=2 才被 claim（后置 pre-step 监听已补上下文）
+  const payload2 = { ...payload, step: 2, messages: [{ ...payload.messages[0], id: 'echo-2' }] }
+  plugin._rememberEchoMsgId('echo-2')
+  const decision2 = await base.ctx.waterfall({ agent: { session: { id: WIN_SESSION } } }, 'agent/pre-step', payload2, async () => ({ kind: 'enter', messages: ['MODEL', 'CTX'] }))
+  assert.deepEqual(decision2, { kind: 'reject' }, 'step=2 claim echo → 仍零模型回合消费（reject，早于 step/role 早退）')
   const consumed = logLines(home, 'contact_gate_echo_consumed').filter((o) => o.sessionId === WIN_SESSION)
-  assert.equal(consumed.length, 1, 'contact_gate_echo_consumed 恰一条')
+  assert.equal(consumed.length, 2, 'contact_gate_echo_consumed 每条一次')
   assert.equal(consumed[0].status, 'consumed', 'status=consumed')
   assert.equal(consumed[0].modelTurn, false, 'modelTurn=false')
+  assert.equal(consumed[1].step, 2, 'step=2 命中带 step 数据位')
+  assert.equal(outboxFiles(home).length, before, 'step=2 仍零出站信封')
   assert.equal(logLines(home, 'contact_gate_pass_injected').filter((o) => o.sessionId === WIN_SESSION).length, 0, '排他：不打 pass_injected')
   plugin.stop?.()
 })
@@ -119,12 +129,19 @@ test('PLUGIN-MSG-PASS: 普通 _pluginMsgIds 消息仍放行 next()（进入模�
   plugin.stop?.()
 })
 
-test('ECHO-HOST-TURN: 直发→inject 回注→宿主 claim 同条 echo → 只出一封直达信、不回注模型', async () => {
+test('ECHO-HOST-TURN: 直发→reject + session.append(surface append) 入账原话、不 inject 不唤醒、只出一封直达信', async () => {
   const home = process.env.USERPROFILE
   seedContacts(home)
   const { base, plugin } = makePlugin(home)
+  const appended = []
   const injected = []
-  plugin.sessionController = { ...plugin.sessionController, resolveAgent: async () => ({ inject: (m) => injected.push(m), followup: () => {}, steer: () => {} }) }
+  plugin.sessionController = {
+    ...plugin.sessionController,
+    resolveAgent: async () => ({
+      session: { append: (type, data, opts) => appended.push({ type, data, opts }) },
+      inject: (m) => injected.push(m), followup: () => {}, steer: () => {},
+    }),
+  }
   plugin.startContactWindowGate()
   const before = outboxFiles(home).length
   const userPayload = {
@@ -132,20 +149,26 @@ test('ECHO-HOST-TURN: 直发→inject 回注→宿主 claim 同条 echo → 只�
     turn: 1, step: 1, signal: new AbortController().signal, agent: { session: { id: WIN_SESSION } },
   }
   const d1 = await base.ctx.waterfall({ agent: { session: { id: WIN_SESSION } } }, 'agent/pre-step', userPayload, async () => ({ kind: 'enter', messages: [] }))
-  assert.deepEqual(d1, { kind: 'enter', messages: [] }, '直发回合：零模型回合')
+  assert.deepEqual(d1, { kind: 'reject' }, '直发回合：reject（宿主 blocked 终止，零模型回合）')
   await new Promise((r) => setTimeout(r, 120))
   assert.equal(outboxFiles(home).length, before + 1, '直达信封恰一封')
-  assert.equal(injected.length, 1, 'echo 消息经 agent.inject 恰一次')
-  assert.equal(String(injected[0]?.source?.kind ?? ''), 'user', 'echo source.kind=user')
-  assert.equal(plugin._pluginMsgIds.has(injected[0]?.id), false, 'echo id 不在 _pluginMsgIds')
-  assert.equal(plugin._echoMsgIds.has(injected[0]?.id), true, 'echo id 在 _echoMsgIds')
-  // NEXT 宿主自起回合 claim 该 echo 消息
-  const claimPayload = {
-    messages: [injected[0]],
-    turn: 1, step: 1, signal: new AbortController().signal, agent: { session: { id: WIN_SESSION } },
-  }
-  const d2 = await base.ctx.waterfall({ agent: { session: { id: WIN_SESSION } } }, 'agent/pre-step', claimPayload, async () => ({ kind: 'enter', messages: ['MODEL'] }))
-  assert.deepEqual(d2, { kind: 'enter', messages: [] }, '宿主 claim echo → 零模型回合消费（不自问自答）')
+  assert.equal(injected.length, 0, '不再经 agent.inject 进 inbox（无残留可被宿主再 claim）')
+  assert.equal(plugin._echoMsgIds.size, 0, 'echo 名册空（无 inject 即无 echo 登记）')
+  assert.equal(appended.length, 1, 'session.append 恰一次')
+  assert.equal(appended[0]?.type, 'user/message', 'append 类型 user/message')
+  assert.deepEqual(appended[0]?.opts, { surfaceOp: 'append' }, 'surfaceOp=append（入账 + 窗内用户气泡）')
+  assert.equal(String(appended[0]?.data?.source?.kind ?? ''), 'user', 'echo source.kind=user')
+  const echoText = (appended[0]?.data?.content ?? []).map((b) => b?.text ?? '').join('\n')
+  assert.ok(echoText.includes('联测-Q-155658'), '原话逐字入账')
+  const echoed = logLines(home, 'contact_gate_user_echo').filter((o) => o.sessionId === WIN_SESSION)
+  assert.equal(echoed.length, 1, 'contact_gate_user_echo 恰一条')
+  assert.equal(echoed[0].via, 'session.append', 'via=session.append')
+  // 残留防御：即便同一条（id 入 echo 名册）被宿主再 claim（step=2），reject 零出站
+  plugin._rememberEchoMsgId(appended[0].data.id)
+  const d2 = await base.ctx.waterfall({ agent: { session: { id: WIN_SESSION } } }, 'agent/pre-step', {
+    messages: [appended[0].data], turn: 1, step: 2, signal: new AbortController().signal, agent: { session: { id: WIN_SESSION } },
+  }, async () => ({ kind: 'enter', messages: ['MODEL', 'CTX'] }))
+  assert.deepEqual(d2, { kind: 'reject' }, '残留 echo 被 claim → reject 零模型回合消费')
   await new Promise((r) => setTimeout(r, 100))
   assert.equal(outboxFiles(home).length, before + 1, '仍只一封信封（零自动「回复」出站）')
   assert.equal(logLines(home, 'contact_gate_echo_consumed').filter((o) => o.sessionId === WIN_SESSION).length, 1, 'echo_consumed 恰一条')

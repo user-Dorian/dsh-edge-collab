@@ -381,7 +381,8 @@ function makeGatePlugin() {
   const sources = []
   const followed = []
   const injectedBy = []
-  const liveAgent = { followup: (m) => { followed.push(m) }, inject: (m) => { injectedBy.push(m) }, steer: () => {} }
+  const appendedBy = []
+  const liveAgent = { followup: (m) => { followed.push(m) }, inject: (m) => { injectedBy.push(m) }, steer: () => {}, session: { append: (type, data, opts) => { appendedBy.push({ type, data, opts }) } } }
   const plugin = new A2AEdgeCollabPlugin({ inject: () => {}, on, root: { on } }, {
     edgeServices: false, selfName: 'A', workspaceRoot: join(home, 'ws'), approvalGate: 'off', logLevel: 'debug',
   })
@@ -404,7 +405,7 @@ function makeGatePlugin() {
   plugin.startContactWindowGate()
   writeFileSync(join(home, '.dsh', 'a2a-state.json'), JSON.stringify({ schemaVer: 1, selfDeviceId: DEV_A }))
   writeFileSync(join(home, '.dsh', 'a2a-contacts.json'), JSON.stringify({ schemaVer: 2, contacts: { [DEV_B]: { deviceId: DEV_B, displayName: '对外智能体-B', collabSessionId: 'session-win', createdAt: 'x', updatedAt: 'x' } } }))
-  return { plugin, handlers, prompts, sources, followed, injectedBy, home }
+  return { plugin, handlers, prompts, sources, followed, injectedBy, appendedBy, home }
 }
 
 const seedInboxAt = (home, name, env) => {
@@ -527,7 +528,7 @@ test('REPORT-GATE 闸对照：无标记同型 payload 仍被拦（reject 计数�
   const { plugin, handlers, home } = makeGatePlugin()
   const userTurn = { messages: [{ role: 'user', content: [{ type: 'text', text: '真实的用户输入' }] }], turn: 1, step: 1, signal: new AbortController().signal, agent: { session: { id: 'session-win' } } }
   const dUser = await handlers['agent/pre-step'](userTurn, async () => ({ kind: 'enter', messages: [] }))
-  assert.deepEqual(dUser, { kind: 'enter', messages: [] }, '无令牌用户输入 → echo 回注入账 + 空 messages 完成（不进模型、不直发误拦）')
+  assert.deepEqual(dUser, { kind: 'reject' }, '无令牌用户输入 → reject 零模型回合 + session.append 入账原话（不进模型、不直发误拦）')
   plugin.stop?.()
 })
 
@@ -581,7 +582,7 @@ test('HOME-NAME 无家线程安家：行 peerName=显示名（传参名=设备 i
 })
 
 // ── r35 真双机呈现修复批：用户原文入窗 / 来信逐字无前缀 / 表达纪律 ──────────
-test('ECHO-VIA-PROMPT 真人发信：reject + 信封落盘 + 用户原话经唤醒通道回注（逐字、目标=联系人窗、force-None 防重复出站）', async () => {
+test('ECHO-VIA-APPEND 真人发信：reject 零模型回合 + 信封落盘 + 用户原话经 session.append(surface) 逐字入账（目标=联系人窗）', async () => {
   const home = mkdtempSync(join(tmpdir(), 'a2a-mm-'))
   HOMES.push(home)
   process.env.USERPROFILE = home
@@ -595,12 +596,14 @@ test('ECHO-VIA-PROMPT 真人发信：reject + 信封落盘 + 用户原话经唤�
   plugin.edgeSessionId = 'session-rail'
   const prompts = []
   const injectedBy = []
+  const appendedBy = []
+  const liveAgent = { inject: (m) => { injectedBy.push(m) }, followup: () => {}, steer: () => {}, session: { append: (type, data, opts) => { appendedBy.push({ type, data, opts }) } } }
   plugin.sessionController = {
     list: async () => ({ items: [{ sessionId: 'session-rail', cwd: '' }] }),
     prompt: async (req, signal) => { if (!signal || typeof signal.throwIfAborted !== 'function') throw new TypeError('signal.throwIfAborted is not a function'); prompts.push(req); return { accepted: true } },
     inspect: async () => ({ events: [] }),
-    resolveAgent: async () => ({ inject: (m) => { injectedBy.push(m) }, followup: () => {}, steer: () => {} }),
-    liveAgent: () => ({ inject: (m) => { injectedBy.push(m) }, followup: () => {}, steer: () => {} }),
+    resolveAgent: async () => liveAgent,
+    liveAgent: () => liveAgent,
   }
   plugin.edge = { pairing: { getTrust: () => 'authorized' } }
   plugin.startContactWindowGate()
@@ -611,29 +614,34 @@ test('ECHO-VIA-PROMPT 真人发信：reject + 信封落盘 + 用户原话经唤�
     async () => ({ kind: 'enter', messages: [] }),
   )
   await sleep(120)
-  assert.deepEqual(decision, { kind: 'enter', messages: [] }, '回注后空 messages 完成（零模型回合、零 blocked 空壳）')
-  // r35 身份修复终版：echo 走活 agent.inject（入账不唤醒，零模型回合）
-  assert.equal(injectedBy.length, 1, 'agent.inject 恰一次（零模型回合：inject 不唤醒）')
+  assert.deepEqual(decision, { kind: 'reject' }, 'reject 终止回合（宿主 blocked，零模型请求零出站）')
+  assert.equal(injectedBy.length, 0, '不走 agent.inject（NEXT 改道：inbox echo 会被宿主 step 2 再 claim）')
   assert.equal(prompts.filter((p) => String(p.requestId ?? '').startsWith('a2a-echo-')).length, 0, '降路 prompt 未启用（主路命中）')
-  const echoMsg = injectedBy.find((m) => JSON.stringify(m.content ?? []) === JSON.stringify([{ type: 'text', text: USER_TEXT }]))
-  assert.ok(echoMsg, 'agent.inject 被调：用户原话逐字入账')
-  assert.equal(echoMsg.source?.kind, 'user', 'echo source={kind:user}（本机用户，靠右气泡正确）')
-  assert.ok(typeof echoMsg.id === 'string' && echoMsg.id.length > 0, '带宿主同形 id')
-  assert.equal(echoMsg.role, 'user', 'role=user（宿主同形）')
+  assert.equal(appendedBy.length, 1, 'session.append 恰一次')
+  const echoMsg = appendedBy[0]
+  assert.equal(echoMsg.type, 'user/message', 'append user/message')
+  assert.deepEqual(echoMsg.opts, { surfaceOp: 'append' }, 'surfaceOp=append（入账 + 窗内用户气泡）')
+  assert.equal(JSON.stringify(echoMsg.data?.content ?? []), JSON.stringify([{ type: 'text', text: USER_TEXT }]), '原话逐字入账')
+  assert.equal(echoMsg.data?.source?.kind, 'user', 'echo source={kind:user}（本机用户，靠右气泡正确）')
+  assert.ok(typeof echoMsg.data?.id === 'string' && echoMsg.data.id.length > 0, '带宿主同形 id')
+  assert.equal(echoMsg.data?.role, 'user', 'role=user（宿主同形）')
   const outNames = (() => { try { return readdirSync(join(home, '.dsh', 'a2a-data', 'outbox')).filter((n) => n.endsWith('.json')) } catch { return [] } })()
   assert.equal(outNames.length, 1, '信封恰一封落盘（信照发）')
   plugin.stop?.()
 })
 
 test('GATE-ONCE 一次性令牌：注入后闸放行恰一次，第二次同窗首步按用户输入处理', async () => {
-  const { plugin, handlers, home } = makeGatePlugin()
+  const { plugin, handlers, appendedBy, home } = makeGatePlugin()
   writeFileSync(join(home, '.dsh', 'a2a-contacts.json'), JSON.stringify({ schemaVer: 2, contacts: { [DEV_B]: { deviceId: DEV_B, displayName: '对外智能体-B', collabSessionId: 'session-win', createdAt: 'x', updatedAt: 'x' } } }))
   plugin._markPluginPrompt('session-win')
   const mk = (t) => ({ messages: [{ role: 'user', content: [{ type: 'text', text: t }] }], turn: 1, step: 1, signal: new AbortController().signal, agent: { session: { id: 'session-win' } } })
   const d1 = await handlers['agent/pre-step'](mk('第一次（令牌放行）'), async () => ({ kind: 'enter', messages: ['PASS1'] }))
   assert.deepEqual(d1, { kind: 'enter', messages: ['PASS1'] }, '令牌内首步放行')
   const d2 = await handlers['agent/pre-step'](mk('第二次（令牌已消费）'), async () => ({ kind: 'enter', messages: [] }))
-  assert.deepEqual(d2, { kind: 'enter', messages: [] }, '令牌已消费 → echo 仍回注入账+空 messages 完成（不进模型；直发照旧）')
+  assert.deepEqual(d2, { kind: 'reject' }, '令牌已消费 → reject 零模型回合 + session.append 入账原话（不进模型；直发照旧）')
+  assert.equal(appendedBy.length, 1, 'session.append echo 恰一次')
+  assert.equal(appendedBy[0].type, 'user/message', 'append user/message')
+  assert.deepEqual(appendedBy[0].opts, { surfaceOp: 'append' }, 'surfaceOp=append')
   plugin.stop?.()
 })
 
@@ -717,7 +725,7 @@ test('INJECT-SOURCE 来信单条 followup 带 source={kind:agent-message} 且正
     { messages: [{ role: 'user', content: [{ type: 'text', text: '真人第二条' }], source: { kind: 'user' } }], turn: 1, step: 1, signal: new AbortController().signal, agent: { session: { id: 'session-win' } } },
     async () => ({ kind: 'enter', messages: [] }),
   )
-  assert.deepEqual(dUser, { kind: 'enter', messages: [] }, '真人消息（source.kind=user）→ echo 入账 + 空 messages 完成（不进模型）')
+  assert.deepEqual(dUser, { kind: 'reject' }, '真人消息（source.kind=user）→ reject 零模型回合 + session.append echo 入账')
   plugin.stop?.()
 })
 
