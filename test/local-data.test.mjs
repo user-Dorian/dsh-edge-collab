@@ -1174,7 +1174,7 @@ test('P2-12: user-initiated 结果回报 → force-None 抑制自动回执；nud
     assert.ok(!/禁止调用提问/.test(txt), '窗内消息体零无人值守指令（运行时上下文承载）')
     // r35 回报落任务的家：家=线程行 sessionId（物化后的绑定会话）
     const homeSidP212 = threadsLedger().threads['t-ui']?.sessionId
-    assert.ok(homeSidP212 && prompts.some((p) => p.sessionId === homeSidP212 && /^【来自 .+ · 回复/m.test(String(p.content?.[0]?.text ?? ''))), '结果回报落线程家会话（r35）')
+    assert.ok(homeSidP212 && prompts.some((p) => p.sessionId === homeSidP212 && /^【来自 .+/m.test(String(p.content?.[0]?.text ?? '')) && String(p.content?.[0]?.text ?? '').includes('任务结果：完成')), '结果回报落线程家会话（合并为单条 followup）')
     // 模型尝试再回执 → force-None 抑制，不落任何出站信封
     const sid = threadsLedger().threads['t-ui']?.sessionId
     assert.ok(sid, '线程会话已绑定')
@@ -1888,7 +1888,7 @@ test('审计#12: 旧线程行 initiator=self 无 origin → 派生 user-initiate
     await plugin.pollInboxNudge(); await sleep(120)
     assert.ok(plugin._forceNone.get('t-old-origin') > Date.now(), '旧行派生 user-initiated → 结果回报置 force-None')
     const homeSidA12 = threadsLedger().threads['t-old-origin']?.sessionId
-    assert.ok(homeSidA12 && prompts.some((p) => p.sessionId === homeSidA12 && /^【来自 .+ · 回复/m.test(String(p.content?.[0]?.text ?? ''))), '结果回报落线程家会话（r35；旧行无标记按家路由）')
+    assert.ok(homeSidA12 && prompts.some((p) => p.sessionId === homeSidA12 && /^【来自 .+/m.test(String(p.content?.[0]?.text ?? '')) && String(p.content?.[0]?.text ?? '').includes('任务结果：完成')), '结果回报落线程家会话（旧行无标记按家路由，合并单条 followup）')
     assert.equal(threadsLedger().threads['t-old-origin'].origin, 'user-initiated', '账本 origin 补写')
   } finally { await plugin.stop() }
 })

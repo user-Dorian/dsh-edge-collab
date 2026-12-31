@@ -468,13 +468,14 @@ test('E6/F1 (R14 逐信封跳过): 冷启动混流——held 信不阻塞非 hel
   await sleep(40)
   // R14 观察：held 逐信封跳过，不再整拍 return——y1 当拍 nudge（协作会话 +
   // Rev.2.10 self 线程置顶回报共 2 条），x1 内容绝不进入任何 prompt。
-  assert.equal(prompts.length, 2, '非 held 信当拍放行（nudge + self 线程结果回报）')
+  assert.equal(prompts.length, 1, '非 held 信当拍放行（nudge 单条覆盖结果回报，不再双投）')
   assert.ok(!prompts.some((p) => /请帮我完成X/.test(JSON.stringify(p.content))), 'held 信正文不得进入 prompt')
-  const repE4 = prompts.find((p) => /^【来自 .+ · 回复/m.test(String(p.content?.[0]?.text ?? '')))
-  // 本格 fixture 家=rail 同 id（recordThread 't-y1','session-x'）——回报落家即落
+  const repE4 = prompts.find((p) => /^【来自 /m.test(String(p.content?.[0]?.text ?? '')))
+  // 本格 fixture 家=rail 同 id（recordThread 't-y1','session-x'）——nudge 落家即落
   // session-x（家=rail 语义，非错位）；验证「落家」以账本行 sessionId 为准。
   const homeSidE6 = JSON.parse(readFileSync(join(home, '.dsh', 'a2a-threads.json'), 'utf8')).threads?.['t-y1']?.sessionId
-  assert.ok(repE4 && String(repE4.sessionId) === String(homeSidE6 ?? ''), '结果回报落线程家会话（r35 家会话裁定）')
+  assert.ok(repE4 && String(repE4.sessionId) === String(homeSidE6 ?? ''), '单条 nudge/回报落线程家会话（r35 家会话裁定）')
+  assert.ok(/任务已完成/.test(JSON.stringify(repE4?.content ?? '')), '回报正文逐字并入 nudge')
   const eng = createApprovalEngine({})
   const pending = eng.listApprovals().pending
   assert.equal(pending.length, 1, '只有例外旗信 X 入卡（Y 是 self 发起线程的回流，直通类）')
@@ -487,7 +488,7 @@ test('E6/F1 (R14 逐信封跳过): 冷启动混流——held 信不阻塞非 hel
   await plugin.pollInboxNudge()
   await sleep(40)
   // 拒绝+归档后：held 永不进入自动车道，也不产生额外 nudge
-  assert.equal(prompts.length, 2, '拒绝后 held 信归档，不再产生 nudge')
+  assert.equal(prompts.length, 1, '拒绝后 held 信归档，不再产生 nudge')
   assert.ok(existsSync(join(inbox, '.processed', 'B-x1.json')), '拒绝信归档 .processed')
 })
 
@@ -548,16 +549,15 @@ test('R2.10: user-initiated 线程回复免卡直达（E1 既有矩阵）+ 置�
   await plugin.pollInboxNudge()
   await new Promise((r) => setTimeout(r, 250)) // r35 回报 async 化：等回报分支落账
   // user-initiated 回流=noReply 免卡（E1 矩阵既有语义）→ 同拍直达；r35 起 nudge
-  // 与结果回报均落线程家会话（任务的家=交代的会话；rail 零流量）。
-  assert.equal(prompts.length, 2, '回复 nudge（家会话）+ 结果回报（家会话），共两条')
+  // 落线程家会话（任务的家=交代的会话；rail 零流量）；回报并入同一条 followup。
+  assert.equal(prompts.length, 1, '回复 nudge（家会话）单条覆盖结果回报（不再双投）')
   const nudge = prompts.find((p) => /【来自 /.test(String(p.content?.[0]?.text ?? '')))
-  const reportPrompts = prompts.filter((p) => /^【来自 .+ · 回复/m.test(String(p.content?.[0]?.text ?? '')))
-  assert.equal(reportPrompts.length, 1, '结果回报恰一条')
+  const reportPrompts = prompts.filter((p) => /^【来自 /m.test(String(p.content?.[0]?.text ?? '')))
+  assert.equal(reportPrompts.length, 1, '单条 nudge/回报恰一条')
   assert.equal(prompts.filter((p) => p.sessionId === 'session-x').length, 0, 'rail 零流量（排他）')
   const report = String(reportPrompts[0]?.content?.[0]?.text ?? '')
   assert.ok(nudge && nudge.sessionId !== 'session-x', '回复 nudge 注入线程家会话（r35）')
   assert.match(String(nudge?.content?.[0]?.text ?? ''), /帮我跑个基准/, 'nudge 含回复正文')
-  assert.match(report, / · 回复「/, '回报=纯可见形态（r35-p4 W5）')
   assert.match(report, /帮我跑个基准/, '回报含线程主题')
   assert.match(report, /请对样例仓库做一轮性能基准/, '回报含回复正文摘要')
 })

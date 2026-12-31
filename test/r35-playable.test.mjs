@@ -448,10 +448,16 @@ test('REPORT-CONTACT 对话型：回报落联系人窗，rail 零新增回报（
   const led1 = JSON.parse(readFileSync(join(home, '.dsh', 'a2a-threads.json'), 'utf8')).threads
   const homeSid = String(led1[tid]?.sessionId ?? 'session-win')
   assert.ok(homeSid && homeSid !== 'session-rail', '线程家会话=联系人窗绑定会话（非 rail）')
-  const reportPrompts = followed.filter((m) => /^【来自 .+ · 回复/.test(String(m.content?.[0]?.text ?? '')))
-  assert.ok(reportPrompts.length >= 1, '回报 prompt 已发')
+  const reportPrompts = followed.filter((m) => /^【来自 .+/.test(String(m.content?.[0]?.text ?? '')))
+  assert.ok(reportPrompts.length >= 1, '回报内容已入 followup（nudge 单条覆盖）')
+  assert.equal(reportPrompts.length, 1, '同会话只投一次（不再 nudge+pinned_report 双投）')
+  assert.ok(String(reportPrompts[0].content?.[0]?.text ?? '').includes('查到了：42'), '回报正文逐字入会话')
   const meta_rc = [...plugin._turnTaskByRequest.values()].find((mm) => mm.kind === 'report' && mm.sessionId === 'session-win')
-  assert.ok(meta_rc, '回报目标会话=家（归属表 sessionId=session-win）')
+  assert.equal(meta_rc, undefined, '同会话不再注册 pinned_report 重复回合')
+  const meta_nudge_rc = [...plugin._turnTaskByRequest.values()].find((mm) => mm.kind === 'nudge' && mm.sessionId === 'session-win')
+  assert.ok(meta_nudge_rc, 'nudge 归属表 sessionId=家（session-win）')
+  const skipLog = allTextUnder(d(join('a2a-logs')))
+  assert.ok(/"code":"pinned_report_skip"[^\n]*"sessionId":"session-win"[^\n]*"reason":"same_as_nudge"/.test(skipLog), 'pinned_report_skip reason=same_as_nudge 留痕（不静默）')
   const railPrompts = prompts.filter((p) => p.sessionId === 'session-rail')
   assert.equal(railPrompts.length, 0, 'rail 零新增消息（排他）')
   // 闸放行：回报文本注入联系窗 → pre-step enter（不 reject、不直达对端）
@@ -473,12 +479,48 @@ test('REPORT-DELEGATED 委托型：rail 交办线程的回报落 rail（行为�
   plugin.seenInbox = null
   await plugin.pollInboxNudge()
   await sleep(400)
-  const reportPrompts = followed.filter((m) => /^【来自 .+ · 回复/.test(String(m.content?.[0]?.text ?? '')))
-  assert.ok(reportPrompts.length >= 1, '回报 prompt 已发')
+  const reportPrompts = followed.filter((m) => /^【来自 .+/.test(String(m.content?.[0]?.text ?? '')))
+  assert.ok(reportPrompts.length >= 1, '回报内容已入 followup（nudge 单条覆盖，落 rail）')
+  assert.equal(reportPrompts.length, 1, '同会话只投一次（不再 nudge+pinned_report 双投）')
+  assert.ok(String(reportPrompts[0].content?.[0]?.text ?? '').includes('基准完成：9.9s'), '回报正文逐字入会话')
   const meta_rd = [...plugin._turnTaskByRequest.values()].find((mm) => mm.kind === 'report' && mm.sessionId === 'session-rail')
-  assert.ok(meta_rd, '回报目标会话=家（归属表 sessionId=session-rail）')
+  assert.equal(meta_rd, undefined, '同会话不再注册 pinned_report 重复回合')
+  const meta_nudge_rd = [...plugin._turnTaskByRequest.values()].find((mm) => mm.kind === 'nudge' && mm.sessionId === 'session-rail')
+  assert.ok(meta_nudge_rd, 'nudge 归属表 sessionId=家（session-rail）')
+  assert.ok(/"code":"pinned_report_skip"[^\n]*"threadId":"t-del"[^\n]*"reason":"same_as_nudge"/.test(allTextUnder(d(join('a2a-logs')))), 'pinned_report_skip 留痕（不静默）')
   assert.ok(prompts.every((p) => p.sessionId !== 'session-win'), '联系人窗零流量（排他）')
   plugin.stop?.()
+})
+
+test('REPORT-DEDUP 同会话去重：report 目标==nudgeSession 只投 1 次 followup + pinned_report_skip；home≠nudge 仍照发 pinned_report', async () => {
+  // ① 同会话（真机 13:48:05Z 形态）：home session == nudgeSession → 单投
+  {
+    const { plugin, followed, home } = makeGatePlugin()
+    recordThread('t-dd-same', 'session-win', 'self', DEV_A, '联测-G', { peerDeviceId: DEV_B, peerName: '对外智能体-B' }, plugin._paths)
+    seedInboxAt(home, 'B-dd1.json', { id: 'edd1', threadId: 't-dd-same', from: '对外智能体-B', fromDeviceId: DEV_B, subject: '联测-G-134757', body: '回执正文' })
+    plugin.seenInbox = null
+    await plugin.pollInboxNudge()
+    await sleep(300)
+    const wakes = followed.filter((m) => /【来自/.test(String(m.content?.[0]?.text ?? '')))
+    assert.equal(wakes.length, 1, '同会话只投 1 次（旧实现 nudge + pinned_report 两回合）')
+    const logTxt = allTextUnder(d(join('a2a-logs')))
+    assert.ok(/"code":"pinned_report_skip"[^\n]*"threadId":"t-dd-same"[^\n]*"reason":"same_as_nudge"/.test(logTxt), 'pinned_report_skip reason=same_as_nudge 留痕')
+    assert.ok(!/"code":"pinned_report"[^\n]*"threadId":"t-dd-same"[^\n]*"status":"queued"/.test(logTxt), '同会话不发 pinned_report queued')
+    const promptsForWin = (await plugin.sessionController.list()).items.filter((r) => r.sessionId === 'session-win')
+    assert.equal(promptsForWin.length, 1, '前置：联系窗会话在场')
+    plugin.stop?.()
+  }
+  // ② home≠nudge：回报落不同家会话的旧路径保留（_queuePinnedReport 直调验证：照发 pinned_report 形态）
+  {
+    const { plugin, followed, home } = makeGatePlugin()
+    recordThread('t-dd-diff', 'session-home-diff', 'self', DEV_A, '异会话任务', { peerDeviceId: DEV_B, peerName: '对外智能体-B' }, plugin._paths)
+    const delivered = await plugin._queuePinnedReport('t-dd-diff', [{ env: { id: 'edd2', from: '对外智能体-B', fromDeviceId: DEV_B, subject: '结果', body: '异会话结果' } }], '异会话任务', { nudgeAt: Date.now(), reportRequestId: 'rid-diff', trigger: 'reply', homeSessionId: 'session-home-other' })
+    assert.ok(delivered, 'home≠nudge：回报通道仍可用')
+    const logTxt = allTextUnder(d(join('a2a-logs')))
+    assert.ok(/"code":"pinned_report"[^\n]*"threadId":"t-dd-diff"[^\n]*"sessionId":"session-home-other"[^\n]*"status":"queued"/.test(logTxt), 'home≠nudge：pinned_report 照发落 home 会话')
+    assert.ok(followed.some((m) => /^【来自 .+ · 回复/.test(String(m.content?.[0]?.text ?? ''))), 'home≠nudge：回报 followup 形态照旧')
+    plugin.stop?.()
+  }
 })
 
 test('REPORT-GATE 闸对照：无标记同型 payload 仍被拦（reject 计数不因放行分支失守）', async () => {
@@ -687,11 +729,13 @@ test('REPORT-SOURCE 回报单条 followup：正文=回报全文（含「如实�
   await plugin.pollInboxNudge()
   await sleep(400)
   assert.equal(injectedBy.length, 0, '零 agent.inject（r35-p3：回报正文并入 followup）')
-  const rwake = followed.find((m) => /^【来自 .+ · 回复/.test(String(m.content?.[0]?.text ?? '')))
+  const rwakes = followed.filter((m) => /^【来自 .+/.test(String(m.content?.[0]?.text ?? '')))
+  assert.equal(rwakes.length, 1, '同一封来信只发生一次 followup（nudge 单条覆盖，不再 pinned_report 双投）')
+  const rwake = rwakes[0]
   assert.ok(rwake, '回报正文经 followup 入账（纯可见形态，一条全包）')
   assert.equal(rwake.source?.kind, 'agent-message', 'source.kind=agent-message（闸身份判据）')
   const t = String(rwake.content[0].text)
-  assert.match(t.split('\n')[0], /^【来自 对外智能体-B · 回复「结果」】$/, '首行=来源+回复主题')
+  assert.match(t.split('\n')[0], /^【来自 对外智能体-B】$/, '首行=来源')
   assert.ok(t.includes('来源格结果'), '回报正文逐字（结果内容在）')
   for (const bad of ['自动回报', '协议旗标', '回执', '如实向用户汇报']) assert.ok(!t.includes(bad), `零指令腔：不含「${bad}」`)
   plugin.stop?.()
@@ -860,5 +904,99 @@ test('STYLE-2 表达纪律补充三条：零工具名/零内部码、禁自证�
   assert.match(ctx.text, /不构成需要回答的问题/, '②点名自证式措辞禁令')
   assert.match(ctx.text, /只说结论和对方说了什么/, '②只说结论要求')
   assert.match(ctx.text, /一句话带过（如「这条不需要回复」）/, '③一句话带过要求')
+  plugin.stop?.()
+})
+
+test('STYLE-3 工具名禁令显式枚举+替代表述：以下划线内部工具名一律禁上汇报、只讲结果；回报应对句不再诱导「未调用 a2a_send」；联系窗上下文同步收口', async () => {
+  const { plugin } = makeGatePlugin()
+  const ctx = plugin.buildPresetRuntimeContext({ sessionId: 'session-rail' })
+  assert.match(ctx.text, /以下划线连接的内部工具名/, '明确定义禁用范围=下划线连接内部工具名')
+  assert.match(ctx.text, /a2a_send、a2a_edge_\*、a2a_contacts_list 等/, '显式列出禁用工具名字符串')
+  assert.match(ctx.text, /用户看不懂/, '说明禁用原因（用户看不懂）')
+  assert.match(ctx.text, /任何给用户的汇报里都不许出现/, '明令任何汇报零出现')
+  assert.match(ctx.text, /即使要表达「没有调用某工具」，也只说结果/, '「未调用某工具」只许说结果')
+  assert.match(ctx.text, /本轮没有回信/, '替代说法：本轮没有回信')
+  assert.match(ctx.text, /没有发出消息/, '替代说法：没有发出消息')
+  assert.match(ctx.text, /绝不写「未调用 a2a_send」/, '点名反例：绝不写未调用 a2a_send')
+  assert.ok(!ctx.text.includes('不必调用 a2a_send'), '回报应对句不再以「不必调用 a2a_send」诱导模型复述工具名')
+  assert.match(ctx.text, /除非结果里明确提出需要你回应的问题，否则用一句自然话说明无需回信即可（只讲结果/, '回报应对句改为只讲结果')
+  // 联系窗上下文同步：同一条禁工具名纪律在场（真机回报回合可能落在联系窗）
+  const win = plugin.buildPresetRuntimeContext({ sessionId: 'session-win' })
+  assert.ok(win.text.includes('联系窗=直达信道'), '前置：session-win 判定为联系窗')
+  assert.match(win.text, /汇报时零工具名/, '联系窗含零工具名纪律')
+  assert.match(win.text, /以下划线连接的内部工具名（如 a2a_send、a2a_edge_\*）/, '联系窗显式列禁用工具名')
+  assert.match(win.text, /即使要表达没有调用也只说结果/, '联系窗「没有调用」只许说结果')
+  assert.match(win.text, /本轮没有回信/, '联系窗替代说法在场')
+  plugin.stop?.()
+})
+
+// ── r35 P0 真机缺陷（13:43:13Z）：force_none / loop_guard_pause 吞掉联系窗人工直发 ──
+test('DIRECT-PASS 人工直发（contact-direct）不被 force_none/loop_guard_pause 拦：信真出站 + 旧抑制清除；自动源（nudge/默认 turn）仍被抑制', async () => {
+  const { plugin } = makeGatePlugin()
+  const tid = 't-cw-direct-pass'
+  recordThread(tid, 'session-win', 'self', DEV_A, '联测-P', { peerDeviceId: DEV_B, peerName: '对外智能体-B', initiatorSource: 'contact-direct' }, plugin._paths)
+  const outbox = d(join('a2a-data', 'outbox'))
+  const outboxCount = () => { try { return readdirSync(outbox).filter((n) => n.endsWith('.json')).length } catch { return 0 } }
+
+  // ① force_none armed 后用户亲手直发 → 必须放行并清抑制
+  plugin._forceNone.set(tid, Date.now() + 10 * 60_000)
+  const base = outboxCount()
+  const r1 = await plugin.dispatchParsedSend(
+    { target: '对外智能体-B', body: '联测-P-134311', json: { a2a_subject: '联测-P-134311', a2a_body: '联测-P-134311' }, source: 'rpc' },
+    'session-win',
+    { rpcId: 'contact-direct-test-1', trigger: 'contact-direct', threadId: tid, source: 'rpc' },
+  )
+  assert.equal(r1.ok, true, 'contact-direct 放行（ok:true；旧实现 reason=force_none）')
+  assert.ok(r1.envelopeId, 'envelopeId 有值（信封已装配）')
+  assert.equal(outboxCount(), base + 1, 'outbox 新增 1 封（信真的落盘出站）')
+  assert.equal(plugin._forceNone.get(tid), undefined, '放行同时清掉该线程旧 force_none')
+  const logTxt = allTextUnder(d(join('a2a-logs')))
+  assert.ok(/"code":"force_none_cleared"[^\n]*"reason":"contact-direct"/.test(logTxt), 'force_none_cleared 日志 reason=contact-direct')
+  assert.ok(logTxt.includes('"status":"queued"'), '发送成功日志 queued')
+
+  // ② 自动源（nudge）在同线程仍被 force_none 抑制（防改宽）
+  plugin._forceNone.set(tid, Date.now() + 10 * 60_000)
+  const base2 = outboxCount()
+  const rAuto = await plugin.dispatchParsedSend(
+    { target: '对外智能体-B', body: '模型自动回合', json: { a2a_subject: 'x', a2a_body: '模型自动回合' }, source: 'rpc' },
+    'session-win',
+    { rpcId: 'auto-test-1', trigger: 'nudge', threadId: tid, source: 'rpc' },
+  )
+  assert.equal(rAuto.ok, false, 'nudge 自动源仍被抑制')
+  assert.equal(rAuto.reason, 'force_none', '自动源抑制理由 force_none')
+  assert.equal(outboxCount(), base2, '自动源零 outbox 新增')
+  assert.ok(plugin._forceNone.get(tid) > Date.now(), '自动源不消费 force_none 抑制')
+
+  // ③ 默认 trigger（contact-direct 之外）仍被抑制
+  const rDefault = await plugin.dispatchParsedSend(
+    { target: '对外智能体-B', body: '默认触发自动回合', json: { a2a_subject: 'x', a2a_body: '默认触发自动回合' }, source: 'rpc' },
+    'session-win',
+    { rpcId: 'auto-test-2', trigger: 'turn', threadId: tid, source: 'rpc' },
+  )
+  assert.equal(rDefault.ok, false, 'turn 自动源仍被抑制')
+  assert.equal(rDefault.reason, 'force_none', '默认 turn 抑制理由 force_none')
+
+  // ④ loop_guard_pause：contact-direct 同样放行并清暂停；自动源仍抑制
+  plugin._forceNone.delete(tid)
+  plugin._loopPause.set(tid, Date.now() + 30 * 60_000)
+  const base3 = outboxCount()
+  const r2 = await plugin.dispatchParsedSend(
+    { target: '对外智能体-B', body: '联测-P-134312', json: { a2a_subject: '联测-P-134312', a2a_body: '联测-P-134312' }, source: 'rpc' },
+    'session-win',
+    { rpcId: 'contact-direct-test-2', trigger: 'contact-direct', threadId: tid, source: 'rpc' },
+  )
+  assert.equal(r2.ok, true, 'loop_guard_pause 下 contact-direct 放行')
+  assert.ok(r2.envelopeId, 'loop 场景 envelopeId 有值')
+  assert.equal(outboxCount(), base3 + 1, 'loop 场景 outbox 新增 1 封')
+  assert.equal(plugin._loopPause.get(tid), undefined, '放行同时清掉旧 loop_guard_pause')
+  assert.ok(allTextUnder(d(join('a2a-logs'))).includes('"code":"loop_guard_cleared"'), 'loop_guard_cleared 日志在场')
+  plugin._loopPause.set(tid, Date.now() + 30 * 60_000)
+  const rAutoLoop = await plugin.dispatchParsedSend(
+    { target: '对外智能体-B', body: '自动回合loop', json: { a2a_subject: 'x', a2a_body: '自动回合loop' }, source: 'rpc' },
+    'session-win',
+    { rpcId: 'auto-test-3', trigger: 'nudge', threadId: tid, source: 'rpc' },
+  )
+  assert.equal(rAutoLoop.ok, false, 'nudge 在 loop_guard_pause 下仍被抑制')
+  assert.equal(rAutoLoop.reason, 'loop_guard_pause', '自动源抑制理由 loop_guard_pause')
   plugin.stop?.()
 })
