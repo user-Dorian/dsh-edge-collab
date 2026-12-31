@@ -1,5 +1,5 @@
 // 第 8 轮静态审查修复回归（主机侧 3 P1 + 9 P2）
-//   P1-1 _lastReportMeta 绑定 requestId/回合消费清空；多回报按 requestId 存表
+//   P1-1 回报元数据按 requestId 入归属表（kind=report）/回合消费清空；多回报按 requestId 存表
 //   P1-2 _queuePinnedReport accepted:false/同步 throw 失败分支；终态路径延迟归档重试
 //   P1-3 persona 与默认直通审批门语义一致
 //   P2-4 无身份 _toolSends marker 仅当前回合兜底；清理所有 session 旧 marker
@@ -93,7 +93,7 @@ function stubSessions(plugin, prompts, opts = {}) {
   return { created, state }
 }
 
-// ── P1-1：_lastReportMeta 按 requestId 绑定 + 回合消费清空 + 不继承旧线程 ──────
+// ── P1-1：回报元数据按 requestId 入归属表 + 回合消费清空 + 不继承旧线程 ──────
 test('R8-1: 回报元数据按 requestId 存表/回合消费清空，后续新任务不继承旧线程', async () => {
   const { plugin, logDir } = makePlugin()
   const prompts = []
@@ -109,15 +109,15 @@ test('R8-1: 回报元数据按 requestId 存表/回合消费清空，后续新�
   try {
     const r1 = plugin._queuePinnedReport('t-old', [{ env: { id: 'm-old', from: 'B', body: 'ok' } }], '旧任务', { reportRequestId: 'rep-1', nudgeAt: now - 500 })
     await r1.promise
-    assert.equal(plugin._reportMetas.get('rep-1')?.threadId, 't-old', '按 requestId 存表')
+    assert.equal(plugin._turnTaskByRequest.get('rep-1')?.threadId, 't-old', '按 requestId 存表')
     // 多回报并存：按 requestId 精确区分
     const r2 = plugin._queuePinnedReport('t-b', [{ env: { id: 'm-b', from: 'B', body: 'b' } }], '任务B', { reportRequestId: 'rep-2', nudgeAt: now })
     await r2.promise
     assert.equal(plugin._resolveReportMeta('session-pin', { rpcId: 'rep-1', exactOnly: true })?.threadId, 't-old')
     assert.equal(plugin._resolveReportMeta('session-pin', { rpcId: 'rep-2', exactOnly: true })?.threadId, 't-b')
     await plugin.handleTurnEndEvent('session-pin', 1)
-    assert.equal(plugin._reportMetas.has('rep-1'), false, '对应回合消费后清空 rep-1')
-    assert.equal(plugin._reportMetas.has('rep-2'), true, '并发另一回报不被误清')
+    assert.equal(plugin._turnTaskByRequest.has('rep-1'), false, '对应回合消费后清空 rep-1')
+    assert.equal(plugin._turnTaskByRequest.has('rep-2'), true, '并发另一回报不被误清')
     // 新用户任务回合（非回报，startedAt 距 rep-2 已远）不继承旧 threadId
     stub.state.events = [
       { type: 'turn/start', time: now + 20_000, data: { turn: 2 } },
@@ -130,18 +130,17 @@ test('R8-1: 回报元数据按 requestId 存表/回合消费清空，后续新�
     const newTurn = ev.find((e) => e.code === 'turn_end' && e.rpcId === 'user-new')
     assert.ok(newTurn, '新回合 turn_end 存在')
     assert.equal(newTurn.threadId ?? null, null, '非回报回合不继承旧线程')
-    assert.equal(plugin._lastReportMeta?.threadId, 't-b', '未消费的 rep-2 保留（未被新任务误吃）')
+    assert.equal(plugin._turnTaskByRequest.get('rep-2')?.threadId, 't-b', '未消费的 rep-2 保留（未被新任务误吃）')
   } finally { plugin.stop() }
 })
 
-test('R8-1: dispatchTurnOnce 不继承旧 _lastReportMeta（旧线程不会传给 dispatchParsedSend）', async () => {
+test('R8-1: dispatchTurnOnce 不继承旧回报条目（旧线程不会传给 dispatchParsedSend）', async () => {
   const { plugin } = makePlugin()
   plugin.edgeSessionId = 'session-pin'
   plugin.watchTurnDispatch = () => {}
   try {
     // 无对应 requestId 的旧回报元数据残留
-    plugin._reportMetas.set('stale', { threadId: 't-stale', sessionId: 'session-pin', requestId: 'stale', at: Date.now() - 1000 })
-    plugin._lastReportMeta = plugin._reportMetas.get('stale')
+    plugin._turnTaskByRequest.set('stale', { threadId: 't-stale', sessionId: 'session-pin', requestId: 'stale', at: Date.now() - 1000 })
     const sent = []
     plugin.dispatchFromBlock = async (text, sid, opts) => { sent.push(opts); return { ok: true } }
     await plugin.dispatchTurnOnce('新任务正文', 'session-pin', { rpcId: 'rpc-new-user', turnKey: 'rpc:rpc-new-user', trigger: 'user-pinned' })
@@ -157,20 +156,21 @@ test('R8-2: pinned report accepted:false / 同步 throw → 失败回滚+告警+
   plugin.watchTurnDispatch = () => {}
   try {
     plugin.sessionController = { prompt: async () => ({ accepted: false }) }
-    const r1 = plugin._queuePinnedReport('t-fail', [{ env: { id: 'm-1', from: 'B', body: 'x' } }], '失败任务', { reportRequestId: 'rep-rej' })
+    const r1 = await plugin._queuePinnedReport('t-fail', [{ env: { id: 'm-1', from: 'B', body: 'x' } }], '失败任务', { reportRequestId: 'rep-rej' })
     const res1 = await r1.promise
+    await new Promise((r) => setTimeout(r, 60)) // r35 async 化：等失败 warn 落盘
     assert.equal(res1.ok, false, 'accepted:false 不算成功')
     assert.equal(plugin._reportedThreads.has('t-fail'), false, '失败回滚 reported 标记')
-    assert.equal(plugin._reportMetas.has('rep-rej'), false, '失败移除回报元数据')
-    assert.equal(plugin._lastReportMeta ?? null, null)
+    assert.equal(plugin._turnTaskByRequest.has('rep-rej'), false, '失败移除回报元数据')
     let ev = readEventsAt(logDir)
     assert.ok(ev.some((e) => e.code === 'pinned_report' && e.threadId === 't-fail' && e.level === 'warn' && e.status === 'rejected'), '失败写 pinned_report warn')
 
     // prompt 同步 throw：_queuePinnedReport 不外泄（旧实现逃出 → 误记 nudge_failed/seenInbox=null）
     plugin.sessionController = { prompt: () => { throw new Error('sync boom') } }
-    let r2
-    assert.doesNotThrow(() => { r2 = plugin._queuePinnedReport('t-sync', [{ env: { id: 'm-2', from: 'B', body: 'y' } }], '同步失败', { reportRequestId: 'rep-sync' }) })
+    let r2 = null
+    await assert.doesNotReject(async () => { r2 = await plugin._queuePinnedReport('t-sync', [{ env: { id: 'm-2', from: 'B', body: 'y' } }], '同步失败', { reportRequestId: 'rep-sync' }) })
     const res2 = await r2.promise
+    await new Promise((r) => setTimeout(r, 60))
     assert.equal(res2.ok, false)
     ev = readEventsAt(logDir)
     assert.ok(ev.some((e) => e.code === 'pinned_report' && e.threadId === 't-sync' && e.level === 'warn' && e.status === 'failed' && /sync boom/.test(String(e.reason))))
@@ -274,7 +274,7 @@ test('R8-5: 统一 turnKey fallback 与别名集合，同回合只落一次 turn
   const stub = stubSessions(plugin, prompts, { events })
   plugin.sessionController.inspect = async () => ({ events })
   try {
-    plugin._lastNudgeMeta = { threadId: 't-1', sessionId: 'session-pin', requestId: 'n5', at: now }
+    plugin._turnTaskByRequest.set('n5', { threadId: 't-1', sessionId: 'session-pin', requestId: 'n5', at: now, kind: 'nudge' })
     // 统一函数：信息缺失场景下 fallback 口径一致
     assert.equal(plugin._unifiedTurnKey(null, { turnNo: 5, nudgeMeta: { requestId: 'n5' } }), 'rpc:n5')
     assert.equal(plugin._unifiedTurnKey(null, { nudgeMeta: { requestId: 'n5' } }), 'rpc:n5')
@@ -586,7 +586,7 @@ test('R8-11: 状态表容量上限生效，过期项按时间裁剪', async () =
       plugin._guardState.set('g' + i, { windowStart: now, count: 0 })
       plugin._guardSentAt.set('g' + i, now)
       plugin._fenceScanWatermark.set('f' + i, 1)
-      plugin._reportMetas.set('r' + i, { threadId: 't' + i, sessionId: 's', requestId: 'r' + i, at: now })
+      plugin._turnTaskByRequest.set('r' + i, { threadId: 't' + i, sessionId: 's', requestId: 'r' + i, at: now })
       plugin._presetInjected.set('p' + i, now)
       plugin._inboundSigs.set('i' + i, { name: 'n', at: now })
     }
@@ -602,7 +602,7 @@ test('R8-11: 状态表容量上限生效，过期项按时间裁剪', async () =
     plugin._loopPause.set('expired-lp', now - 1)
     plugin._loopWarnAt.set('old-lw', now - 2 * 3600_000)
     plugin._toolSends.set('expired-ts', { at: now - 31 * 60_000, turnKey: 'rpc:x' })
-    plugin._reportMetas.set('expired-rm', { threadId: 't', sessionId: 's', requestId: 'expired-rm', at: now - 31 * 60_000 })
+    plugin._turnTaskByRequest.set('expired-rm', { threadId: 't', sessionId: 's', requestId: 'expired-rm', at: now - 31 * 60_000 })
     plugin._enforceMemoryCaps(now)
     assert.ok(plugin._toolSends.size <= 512, `_toolSends cap (${plugin._toolSends.size})`)
     assert.ok(!plugin._toolSends.has('expired-ts'), 'TTL 过期 toolSends 被清')
@@ -614,7 +614,7 @@ test('R8-11: 状态表容量上限生效，过期项按时间裁剪', async () =
     assert.ok(plugin._loopPause.size <= 2000 && !plugin._loopPause.has('expired-lp'))
     assert.ok(plugin._reportedThreads.size <= 2000)
     assert.ok(plugin._fenceScanWatermark.size <= 512)
-    assert.ok(plugin._reportMetas.size <= 512 && !plugin._reportMetas.has('expired-rm'))
+    assert.ok(plugin._turnTaskByRequest.size <= 512 && !plugin._turnTaskByRequest.has('expired-rm'))
     assert.ok(plugin._inboundSigs.size <= 500)
   } finally { plugin.stop() }
 })

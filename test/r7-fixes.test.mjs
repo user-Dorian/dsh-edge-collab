@@ -6,7 +6,7 @@
 //   R7#3 两阶段终态 + 禁止吞回信：已转终态的 user-initiated 回信仍投递回报；
 //        丢弃回信打 warn reply_dropped_terminal；无回报告警 thread_closed_without_report。
 //   R7#4 拒绝路径补 thread_closed 日志（无本地账本行显式 no_local_thread，不造幽灵行）。
-//   R7#5 置顶回报回合 turn_end 经 _lastReportMeta 回查 threadId。
+//   R7#5 置顶回报回合 turn_end 经归属表（kind=report）回查 threadId。
 import { test, beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
@@ -149,8 +149,12 @@ test('R7#1①: 同拍回信与终态标注 → 回信先 nudge/pinned_report，�
     assert.ok(injected && injected.envelopeIds.includes('m-r7-reply-1'), 'injected_collab 含回信 envelopeId')
     assert.ok(ev.some((e) => e.code === 'reply_received' && e.envelopeId === 'm-r7-reply-1'), 'reply_received 触发')
     assert.ok(ev.some((e) => e.code === 'pinned_report' && e.threadId === 't-r7-reply' && e.status === 'queued'), 'pinned_report 触发')
-    assert.ok(prompts.some((p) => p.sessionId === 'session-TH-1' && /17×23=391/.test(JSON.stringify(p.content))), '协作会话收到回信注入')
-    assert.ok(prompts.some((p) => p.sessionId === 'session-pin' && /自动回报/.test(JSON.stringify(p.content))), '置顶会话收到结果回报')
+    // r35：回信注入与结果回报均落线程家会话（物化后的绑定会话；rail 零流量）
+    const ledR71 = JSON.parse(readFileSync(join(process.env.USERPROFILE, '.dsh', 'a2a-threads.json'), 'utf8'))
+    const homeSidR71 = String(ledR71.threads?.['t-r7-reply']?.sessionId ?? '')
+    assert.ok(homeSidR71 && homeSidR71 !== 'session-pin', '家会话已物化且非 rail')
+    assert.ok(prompts.some((p) => p.sessionId === homeSidR71 && /17×23=391/.test(JSON.stringify(p.content))), '回信注入线程家会话（r35 直航）')
+    assert.ok(prompts.some((p) => p.sessionId === homeSidR71 && / · 回复「/.test(JSON.stringify(p.content))), '家会话收到结果回报')
     assert.ok(!ev.some((e) => e.code === 'thread_terminal_skip' && e.threadId === 't-r7-reply'), '回信不得被 thread_terminal_skip 归档')
     const replySettled = ev.find((e) => e.code === 'envelope_settled' && e.envelopeId === 'm-r7-reply-1')
     assert.ok(replySettled && replySettled.reason !== 'terminal_thread', '回信按 nudge_consumed 归档而非 terminal_thread')
@@ -430,7 +434,7 @@ test('R7#4: 拒绝审批卡 → 日志 thread_closed aborted/approval_rejected +
   } finally { await plugin.stop() }
 })
 
-// ── R7#5：置顶回报回合 turn_end 带 threadId（经 _lastReportMeta 回查）─────────
+// ── R7#5：置顶回报回合 turn_end 带 threadId（经归属表 kind=report 回查）─────
 test('R7#5: 置顶回报回合 turn_end 回查 threadId（事件驱动路径）', async () => {
   const { plugin, home, logDir } = makePlugin()
   contactsB()
@@ -455,9 +459,13 @@ test('R7#5: 置顶回报回合 turn_end 回查 threadId（事件驱动路径）'
     await plugin.pollInboxNudge()
     await sleep(180)
     assert.ok(readEventsAt(logDir).some((e) => e.code === 'pinned_report' && e.threadId === 't-r7-pin' && e.status === 'queued'), 'pinned_report 已排队')
-    await plugin.handleTurnEndEvent('session-pin', 1)
+    // r35 回报落任务的家：回报回合发生在线程家会话（物化后的绑定会话），非 rail
+    const ledR75 = JSON.parse(readFileSync(join(home, '.dsh', 'a2a-threads.json'), 'utf8'))
+    const homeSidR75 = String(ledR75.threads?.['t-r7-pin']?.sessionId ?? '')
+    assert.ok(homeSidR75 && homeSidR75 !== 'session-pin', '家会话已物化且非 rail')
+    await plugin.handleTurnEndEvent(homeSidR75, 1)
     const ev = readEventsAt(logDir)
-    const te = ev.find((e) => e.code === 'turn_end' && e.sessionId === 'session-pin')
+    const te = ev.find((e) => e.code === 'turn_end' && e.sessionId === homeSidR75)
     assert.ok(te, '置顶回报回合 turn_end 落盘')
     assert.equal(te.threadId, 't-r7-pin', '置顶回报回合 turn_end 带 threadId')
     assert.equal(te.trigger, 'user-pinned')

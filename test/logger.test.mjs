@@ -13,7 +13,7 @@
 //   DISCOVERY 无网卡/绑定/广播失败持续计数+恢复/peer_seen/peer_expired/bad_packet/组播配置失败；
 //   LIFECYCLE reasonCode 机器可读 + closeThread 保存 closedReasonCode + 插件收口事件；
 //   INDEX queued_local 字段 / a2a_block_missing+send_skipped / gate_summary+card_created 降噪 /
-//     nudge_admitted+contact_digest_injected / row_guard 结构化字段。
+//     nudge_admitted / row_guard 结构化字段（contact_digest_injected scope=nudge 已随名单块退场）。
 import { test, beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
@@ -653,7 +653,7 @@ test('LOG-INDEX: gate_summary(info)+card_created 仅状态变化打 info（重�
   } finally { await plugin.stop() }
 })
 
-test('LOG-INDEX: 正常来信 nudge → gate_summary/nudge_admitted/contact_digest_injected/envelope_settled', async () => {
+test('LOG-INDEX: 正常来信 nudge → gate_summary/nudge_admitted/injected_collab/envelope_settled', async () => {
   const { plugin, home, logDir } = makePlugin()
   try {
     plugin.edgeSessionId = 'session-x'
@@ -693,7 +693,8 @@ test('LOG-INDEX: 正常来信 nudge → gate_summary/nudge_admitted/contact_dige
     assert.equal(admitted.threadId, 't-flow')
     assert.equal(typeof admitted.durationMs, 'number')
     assert.ok(ev.some((e) => e.code === 'injected_collab'), '兼容旧事件仍在')
-    assert.ok(ev.some((e) => e.code === 'contact_digest_injected' && e.count === 1 && e.sessionId === 'session-x' && e.requestId))
+    // contact_digest_injected（scope=nudge）已随名单块退场（2026-12-31 瘦身令②）：
+    assert.ok(!ev.some((e) => e.code === 'contact_digest_injected' && e.scope === 'nudge'), 'nudge 名单块注入事件退场（排他格）')
     assert.ok(ev.some((e) => e.code === 'reply_received' && e.envelopeId === 'm-flow-1'))
     assert.ok(ev.some((e) => e.code === 'envelope_settled' && e.envelopeId === 'm-flow-1' && e.outcome === 'archived'))
   } finally { await plugin.stop() }

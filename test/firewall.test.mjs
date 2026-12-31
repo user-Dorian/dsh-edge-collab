@@ -362,6 +362,7 @@ test('FW-P2: firewallAutoConfig:false / env DSH_EDGE_FIREWALL_AUTO=0 时插件�
   } finally { await p1.stop() }
 
   process.env.DSH_EDGE_FIREWALL_AUTO = '0'
+  A2AEdgeCollabPlugin._resetPrimaryClaimsForTests() // 模拟进程重启（§12.11）
   const p2 = new A2AEdgeCollabPlugin({ inject: () => {}, get: () => undefined }, { ...cfgBase, firewallAutoConfig: true })
   try {
     await sleep(50)

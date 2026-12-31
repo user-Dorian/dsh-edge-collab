@@ -39,13 +39,11 @@ test('r29 H1[suppress]: edgeHeroSync 抑制先于载体查找（r29c：_composer
   assert.ok(SRC.includes("stack.querySelector(':scope > [data-a2a-edge-hero]')"), '无消息时幂等补挂（会话清空/新建恢复）')
 })
 
-test('r29 H1[pump]: 中区 mutation 派生拍——首回合 starvation 兜底，换面重挂，退出断开', () => {
-  assert.ok(SRC.includes('function armHeroPumpObserver()'), 'observer 派生拍在锤')
-  assert.ok(SRC.includes('armHeroPumpObserver();'), 'edgeHeroSync lit 尾部挂拍')
-  assert.ok(SRC.includes('HERO_PUMP.main === main'), '同载体幂等（不重复 observe）')
-  assert.ok(SRC.includes("HERO_PUMP.main = main;\n\t\t\t\tmo.observe(main, { childList: true, subtree: true });"), 'observe 中区容器 childList+subtree')
-  assert.ok(SRC.includes('}, 300);'), '300ms 合并拍')
-  assert.ok(SRC.includes('HERO_PUMP.mo?.disconnect(); HERO_PUMP.mo = null;'), '语境退出断开（零残留）')
+test('r29 H1[pump]: 首过渡 hero 观察器废除（总清算 2026-12-31：中区仿原生观察器=杀区）', () => {
+  assert.ok(!SRC.includes('function armHeroPumpObserver'), 'pump 观察器函数退场')
+  assert.ok(!SRC.includes('HERO_PUMP'), 'HERO_PUMP 状态机常量退场')
+  // 让位判定本体保留（hero 增量既有生命周期）：有消息→撤注入
+  assert.ok(SRC.includes('edgeTimelineHasMessages'), '让位判定保留（hero 面正常让位不走观察器）')
 })
 
 test('r29 H2[tint]: 中区背景差异化——edge 语境容器级 5% accent 渐变，标准语境零命中', () => {

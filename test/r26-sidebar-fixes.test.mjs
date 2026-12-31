@@ -9,8 +9,9 @@
 //   H6 资源中心入口=侧栏底部 action 区行式入口常驻贴底（宿主 settingsArea/
 //      footArea 结构探测，fallback 自绘 dock margin-top:auto），agentview 裸按钮
 //      位撤除，空态卡撤按钮改内嵌指引文案；
-//   右栏默认宽度收窄 20%（仅插件右栏面在场且宿主宽度=未触碰默认值；结构内联
-//      特征选择器+!important+CSS 变量回填，用户拖拽过不干预）；
+//   右栏默认宽度收窄 20%（仅插件右栏面在场且宿主宽度=未触碰默认值；r35 修订：
+//      覆盖层废除，改走宿主 layout.panels.setRightbar——pane 宽度源=宿主内存态
+//      而非 grid 轨，覆盖轨宽只会制造 ~115px 重叠，用户拖拽过不干预）；
 //   工作区选择面过滤（对外工作区=受保护工作区，选择面零可选项；词谓词与
 //      workspace-info.mjs isEdgeWorkspaceRowLike 同词；armNewSessionGuard 双保险）；
 //   edge 语境中心面（hero 品牌化「对外协作会话」+标语+tint；工作区/预设两下拉
@@ -232,7 +233,7 @@ test('r26 D3[harden]: centerRow/centerBadge 非 String 入参零 undefined 直�
   assert.ok(SRC.includes('main == null ? \'\' : String(main)'), 'centerRow main 空值兜底')
   assert.ok(SRC.includes('sub != null && String(sub) !== \'\''), 'centerRow sub 空值不渲染')
   assert.ok(SRC.includes('text == null ? \'\' : String(text)'), 'centerBadge 空值兜底')
-  assert.ok(SRC.includes('const capTxt = (v, fb) => (v == null || String(v).trim() === \'\' ? String(fb ?? \'\') : String(v))'), 'capability 渲染逐字段兜底缝在案')
+  assert.ok(SRC.includes("const capTxt = (v, fb) => { const s = v == null ? '' : String(v).trim(); return (s === '' || BAD_LITERAL.test(s)) ? String(fb ?? '') : s; }"), 'capability 渲染逐字段兜底缝在案（r35-W1 加固：字面 undefined/null/NaN 坏值字符串同按缺值）')
   assert.ok(SRC.includes("s.tags.filter((t) => t != null).map(String).join('、')"), 'tags 数组元素空值过滤（join 不产 undefined）')
 })
 
@@ -345,21 +346,21 @@ test('r26 RW[decision]: 内联三列解析——未触碰默认收窄 20%，用�
   assert.equal(d2?.rightbar, ui.rightbarNarrowedFor(461), '收起侧栏 +默认右栏 → 仍收窄第三列')
   assert.equal(ui.rightbarDefaultFor(1024), 461, '1024 视口默认 461')
 })
-test('r26 RW[css+scope]: 覆盖规则=结构内联特征选择器+!important+变量回填，仅 body 标记+零 hash', () => {
-  const body = cssRule('body[data-a2a-rp-narrow="1"] [style*="minmax(400px, 1fr)"]')
-  assert.ok(body != null, '右栏宽度覆盖规则在锤')
-  assert.ok(body.includes('!important'), '内联样式需 !important 覆盖（级联唯一可行通道）')
-  assert.ok(body.includes('var(--a2a-frame-sidebar-w,280px)'), 'sidebar 列原样回填变量（用户侧栏宽度不被破坏）')
-  assert.ok(body.includes('var(--a2a-frame-rightbar-w,460px)'), '第三列=收窄变量')
-  assert.ok(!HASH_PREFIX.test('body[data-a2a-rp-narrow="1"] [style*="minmax(400px, 1fr)"]{' + body + '}'), '零宿主 hash（结构内联特征选择器）')
-  assert.ok(SRC.includes("document.querySelector('[style*=\"minmax(400px, 1fr)\"]')"), '同源选择器读取宿主内联样式回填变量')
+test('r26 RW[css+scope] → r35 修订: 覆盖层废除（宿主 pane 宽度≠grid 轨，覆盖只会制造重叠），改走宿主 setRightbar', () => {
+  // r35 真机实证（1278 视口）：r26 CSS 覆盖只改轨宽（computed 460），pane 仍按宿主
+  // 内存态默认 575 右锚绘制 → 中区扩到 816 却被 pane 从 703 盖住 113px。覆盖层
+  // （CSS 规则+data-a2a-rp-narrow 标记+CSS 变量回填）全部撤除，零残留。
+  assert.equal(cssRule('body[data-a2a-rp-narrow="1"] [style*="minmax(400px, 1fr)"]'), null, 'r26 宽度覆盖规则已废除')
+  assert.ok(!SRC.includes('data-a2a-rp-narrow') || !SRC.includes("body[data-a2a-rp-narrow="), 'rp-narrow 标记零残留（仅注释可提）')
+  assert.ok(!SRC.includes("setProperty('--a2a-frame-rightbar-w'"), 'CSS 变量回填撤除')
+  assert.ok(SRC.includes("document.querySelector('[style*=\"minmax(400px, 1fr)\"]')"), '同源结构内联特征选择器仍在（决策输入）')
 })
-test('r26 RW[flag]: 插件右栏面在场才收窄；宿主自有右栏内容不受影响', () => {
+test('r26 RW[flag] → r35 修订: 插件右栏面在场才收窄；写入=宿主 sanctioned action（非覆盖层）', () => {
   const { ui } = loadIsolated('bJOniG')
   assert.equal(ui.pluginRightPanelVisible(), false, '无插件右栏面 → false（harness 无 DOM 命中）')
   assert.ok(SRC.includes("document.querySelector('[data-a2a-workbench],[data-a2a-contact-panel],[data-a2a-resview]')"), '在场判定=三插件 tab 载体（宿主自有内容不计）')
-  assert.ok(SRC.includes("setAttribute?.('data-a2a-rp-narrow', '1')"), 'flag 开')
-  assert.ok(SRC.includes("removeAttribute?.('data-a2a-rp-narrow')"), 'flag 关（面板不在场/用户已拖拽 → 撤覆盖）')
+  assert.ok(SRC.includes('layoutSvc?.panels?.setRightbar'), '写入=layout.panels.setRightbar（与分裂柄拖拽同一 store action，dsh-client-ui-layout :297/:428）')
+  assert.ok(SRC.includes("if (typeof act === 'function') act.call(layoutSvc.panels, d.rightbar)"), '宿主 action 存在性守卫（不可用=静默降级为宿主默认宽度，布局恒一致）')
 })
 
 // ═══════════════ 工作区选择面过滤（对外工作区=受保护工作区）═══════════════
@@ -501,9 +502,6 @@ test('r26 X[normal-session]: 标准会话不受影响——edge 规则全部收�
     if (!line.includes('{') || !line.includes('访问模式') && !line.includes('_heroWorkspaceRow') && !line.includes('_titleGroup')) continue
     assert.ok(line.includes('data-a2a-edge-ctx') || line.includes('data-a2a-edge-hero-scope'), `edge 专属规则必须语境收口：${line.trim().slice(0, 90)}`)
   }
-  // 右栏宽度覆盖必须带 body[data-a2a-rp-narrow] 前缀
-  const rwIdx = SRC.indexOf('grid-template-columns:var(--a2a-frame-sidebar-w')
-  assert.ok(rwIdx > 0, '宽度覆盖规则在案')
-  const lineStart = SRC.lastIndexOf('\n', rwIdx)
-  assert.ok(SRC.slice(lineStart, rwIdx).includes('body[data-a2a-rp-narrow="1"]'), '宽度覆盖仅 body 标记在场生效（宿主自有右栏不收窄）')
+  // 右栏宽度写入只走宿主 action（r35 修订：覆盖层废除）——样式表零 grid 覆盖规则
+  assert.ok(!SRC.includes('grid-template-columns:var(--a2a-frame-sidebar-w'), 'r26 CSS 覆盖规则零残留（写入=宿主 setRightbar，见 RW[css+scope] 修订）')
 })

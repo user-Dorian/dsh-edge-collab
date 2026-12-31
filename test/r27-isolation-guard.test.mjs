@@ -118,8 +118,9 @@ test('R27-G2b: P0-1 升格链关闭——edge 会话带 sandbox_permissions/just
     ]) {
       const r = await plugin.isolationGateDecision(execOf(tool, args), () => NEXT)
       assert.equal(r?.kind, 'deny', `${tool} 升格请求=deny`)
-      assert.match(r.reason, /a2a-fence: escalation denied/, 'deny 文本=升格关闭标记')
-      assert.match(r.reason, /没有批准通道/, 'deny 文本写明无批准通道')
+      assert.match(r.reason, /只能在专属对外工作区内工作/, 'deny 文本=人话（r35-p4 W2：升格关闭分支）')
+    assert.ok(!String(r.reason).includes('a2a-fence'), '拒绝文本零内部码标签（W2 排他）')
+      assert.match(r.reason, /没有放开通道/, 'deny 文本写明无放开通道（r35-p4 W2 人话）')
     }
     // 带旗 deny 直接出围栏知情卡（thread 未知 → fence:unknown 键；引擎按 thread 去重）
     const ledger = JSON.parse(readFileSync(join(home, '.dsh', 'a2a-approvals.json'), 'utf8'))
@@ -146,7 +147,8 @@ test('R27-G2c: P1-1 读围栏——read/read_image 白名单（工作区+附件�
     ]) {
       const r = await plugin.isolationGateDecision(execOf(tool, { file_path: p }), () => NEXT)
       assert.equal(r?.kind, 'deny', `${tool} 越界=${p} → deny`)
-      assert.match(r.reason, /read denied|read_image denied|a2a-fence: read denied/, 'deny 文本=读围栏')
+      assert.match(r.reason, /这次读取被拦下了/, 'deny 文本=人话（r35-p4 W2：读越界分支）')
+    assert.ok(!String(r.reason).includes('a2a-fence'), '拒绝文本零内部码标签（W2 排他）')
     }
     assert.equal(await plugin.isolationGateDecision(execOf('read', { offset: 1 }), () => NEXT), NEXT, '无 file_path → next()（工具自身校验）')
     assert.equal(await plugin.isolationGateDecision(execOf('read', { file_path: '' }), () => NEXT), NEXT, '空 file_path → next()')
@@ -169,8 +171,9 @@ test('R27-G2d: P1-2 写收窄——write/edit/apply_patch 仅对外工作区（�
     ]) {
       const r = await plugin.isolationGateDecision(execOf(tool, { file_path: p }), () => NEXT)
       assert.equal(r?.kind, 'deny', `${tool} 越界=${p} → deny（含平台临时目录收窄）`)
-      assert.match(r.reason, /write denied/, 'deny 文本=写围栏')
-      assert.match(r.reason, /没有批准通道/, '写 deny 文本写明无批准通道')
+      assert.match(r.reason, /这次写入被拦下了/, 'deny 文本=人话（r35-p4 W2：写越界分支）')
+    assert.ok(!String(r.reason).includes('a2a-fence'), '拒绝文本零内部码标签（W2 排他）')
+      assert.match(r.reason, /没有放开通道/, '写 deny 文本写明无放开通道（r35-p4 W2 人话）')
     }
     // 非围栏工具（goal/todo 等无 file_path 语义）不拦
     assert.equal(await plugin.isolationGateDecision(execOf('todo_write', { items: [] }), () => NEXT), NEXT, '非 fs 工具 → next()')
@@ -184,7 +187,8 @@ test('R27-G2e: 判定异常 fail-closed——edge 会话内围栏内部异常=de
     plugin._pathContainment = () => { throw new Error('stub-fs-blowup') }
     const r = await plugin.isolationGateDecision(execOf('read', { file_path: join(ROOT(home), 'x.txt') }), () => NEXT)
     assert.equal(r?.kind, 'deny', 'edge 会话内围栏异常=deny（fail-closed）')
-    assert.match(r.reason, /path check failed/, 'deny 文本=校验失败显因')
+    assert.match(r.reason, /无法确认目标路径在允许范围内/, 'deny 文本=校验失败显因（r35-p4 W2 人话）')
+    assert.ok(!String(r.reason).includes('path check failed'), '零内部码标签（W2 排他）')
   } finally { await plugin.stop() }
 })
 

@@ -5,8 +5,9 @@
 //   RT3 工作汇报识别：「已处理「…」这条消息」腔 + 信封号变体；普通回复不误判。
 //   RT4 DOM 层静态契约：清洗 CSS 在锤（调度行折叠淡显/hover 展开/汇报降权/块隐藏）、
 //       observer 挂 [data-slot=main]、失败保底注释在场、main 挂载调用在场。
-//   RT5 prompt 瘦身（服务端）：nudge 注入=联系人簿 digest 仅版本变化时附加（源码
-//       锁 digestChanged 守卫）；置顶回报尾部精简（协议旗标「无需向对端回执」保留）。
+//   RT5 prompt 瘦身（服务端，2026-12-31 三令）：nudge 名单块退场（源码锁排他格）、
+//       replyClause 零协议教写（a2a_target 置 null/```a2a 块）、条目=【来自 X】多行；
+//       置顶回报尾部精简（协议旗标「无需向对端回执」保留）。
 //   RT6 persona 汇报腔收敛行在场。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -105,12 +106,16 @@ test('RT3: 工作汇报识别——两种形态命中；真实聊天不误判', 
 })
 
 test('RT4: DOM 层静态契约——清洗 CSS/observer/保底/挂载点全在场', () => {
-  // r34-D1（裁决 2026-12-30）：卡片形态退场 → 折叠 chip 制（原文隐藏+伪元素
-  // chip+点击展开）；裸 a2a JSON 块整块隐藏。
-  assert.ok(CLIENT_SRC.includes("[data-a2a-foldwrap][data-a2a-foldopen=\"0\"]::after{content:attr(data-a2a-foldtext)"), '折叠 chip CSS 在锤（伪元素计数 chip）')
+  // 总清算修订（2026-12-31 用户语义）：分层≠隐藏——默认层 chip 计数、展开层
+  // 协议原文完整可查；整块隐藏（blockhide/letterhide/hasblock）=违禁退场。
+  assert.ok(CLIENT_SRC.includes(".a2a-fold-chip{"), '折叠 chip CSS 在锤（r35：真实 button 元素，伪元素假面废除）')
+  assert.ok(!CLIENT_SRC.includes("::after{content:attr(data-a2a-foldtext)"), '排他：伪元素承载可点击 chip 文字废除（r35 缺陷2：0×0 假元素真鼠标点不中）')
   assert.ok(CLIENT_SRC.includes("[data-a2a-foldwrap][data-a2a-foldopen=\"0\"] [data-a2a-schedule=\"1\"]"), '调度原文隐藏在锤（foldopen=0 display:none）')
   assert.ok(CLIENT_SRC.includes("[data-a2a-foldwrap][data-a2a-foldopen=\"1\"] [data-a2a-schedule=\"1\"]"), '点击展开原文在锤（可查证）')
-  assert.ok(CLIENT_SRC.includes('[data-a2a-blockhide="1"]{display:none!important}'), '裸 a2a JSON 块整块隐藏')
+  assert.ok(!CLIENT_SRC.includes('data-a2a-blockhide'), '排他：协议块整块隐藏违禁退场（展开层必须可查）')
+  assert.ok(!CLIENT_SRC.includes('data-a2a-hasblock'), '排他：hasblock CSS 级联隐藏退场')
+  assert.ok(!CLIENT_SRC.includes('data-a2a-letterhide'), '排他：letterhide 整块隐藏退场')
+  assert.ok(!CLIENT_SRC.includes('.a2a-pb'), '排他：信封库投影容器（fixed 盖层）CSS 退场')
   assert.ok(CLIENT_SRC.includes('applyFoldGroups'), '折叠分组归属（行级计数）在锤')
   assert.ok(CLIENT_SRC.includes('调度记录 '), 'chip 文案=调度记录 N 条（自动触发）')
   assert.ok(CLIENT_SRC.includes('处理轨迹 '), 'chip 文案=处理轨迹 N 条')
@@ -122,14 +127,18 @@ test('RT4: DOM 层静态契约——清洗 CSS/observer/保底/挂载点全在�
   assert.ok(CLIENT_SRC.includes('tryArmCleaner'), 'boot 期 main 未就绪=有界重试 20×1s（bench 实证首拍 unarmed）')
 })
 
-test('RT5: prompt 瘦身——digest 版本守卫在场；协议必需字段保留；回报尾部精简', () => {
-  assert.ok(INDEX_SRC.includes('const digestChanged = digestVersionNow !== this._lastNudgeDigestVersion'), 'digest 仅版本变化注入（守卫）')
-  assert.ok(INDEX_SRC.includes("+ (digestChanged ? contactDigest + '\\n\\n' : '')"), '变化时才附加')
+test('RT5: prompt 瘦身——名单块退场；旧协议教写段零保留；协议必需字段保留；回报尾部精简', () => {
+  // 模板瘦身三令（2026-12-31 用户裁定）：nudge 不再每回合注入联系人簿 digest
+  // （preset 系统上下文保留）；replyClause 零 ```a2a/零 a2a_target/零 JSON 教写。
+  assert.ok(!INDEX_SRC.includes('digestChanged'), '名单块每回合复读退场（排他格）')
+  assert.ok(!INDEX_SRC.includes('a2a_target 必须置 null'), '裸 JSON 收尾指令退场（排他格）')
+  assert.ok(!INDEX_SRC.includes('```a2a 代码块给出合法 JSON'), '块形态教写退场（排他格）')
+  assert.ok(INDEX_SRC.includes('【来自 ' + "' + inboundPeerName(env, P) + '"), '条目=【来自 <联系人>】多行形态（contacts v2 名字链，parseInjectionText 兼容）')
   // 协议必需字段不丢：replyClause/approvalText/无人值守条款/回执旗标仍在装配
-  assert.ok(INDEX_SRC.includes("+ approvalText"), '审批条款保留')
-  assert.ok(INDEX_SRC.includes("+ replyClause"), '回信条款保留')
-  assert.ok(INDEX_SRC.includes('注意：全程无人值守——禁止调用提问工具，也不要等待用户确认'), '无人值守条款在场（P0-4 源码锁同词：禁止调用提问）')
-  assert.ok(INDEX_SRC.includes('如实向用户汇报结果与达成情况；无需向对端回执（协议旗标不变）'), '置顶回报尾部精简且旗标保留')
+  assert.ok(INDEX_SRC.includes('+ approvalText'), '审批条款保留')
+  assert.ok(!INDEX_SRC.includes('+ replyClause'), '§12.13：回信条款不进窗内消息体（排他；运行时上下文承载）')
+  assert.ok(INDEX_SRC.includes('禁止调用提问工具'), '无人值守条款在场（P0-4 源码锁同词：禁止调用提问；运行时上下文承载）')
+  assert.ok(INDEX_SRC.includes("' · 回复「'") && !INDEX_SRC.includes('如实向用户汇报结果与达成情况'), 'r35-p4 W5：回报=纯可见 builder（来源+回复主题），指令腔尾部已退场')
   assert.ok(!INDEX_SRC.includes('请将上述结果简洁汇报给用户，并如实说明是否达成；无需向对端回执，需要跟进时等我指示即可。'), '旧冗余尾部已移除（排他格）')
 })
 

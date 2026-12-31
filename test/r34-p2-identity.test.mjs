@@ -212,7 +212,7 @@ test('ID5: contactDetail 聚合形状——真名/备注/在线 TTL/配对时间
 })
 
 test('UI1: 侧栏单层联系人行——圆徽/圆点/徽标；线程树+人工新会话入口撤出（排他）', () => {
-  assert.ok(CLIENT_SRC.includes("sbEl('button', 'a2a-tab', '智能体联系人')"), 'tab 名=智能体联系人（§5.0）')
+  assert.ok(CLIENT_SRC.includes("sbEl('span', 'a2a-tab-label', '智能体联系人')"), 'tab 名=智能体联系人（§5.0；r35 label span 双子结构，收起态图标钮载体）')
   assert.ok(!CLIENT_SRC.includes("'智能体会话'"), '排他：旧 tab 名零残留')
   assert.ok(CLIENT_SRC.includes('data-a2a-contact-row'), '单层联系人行标记')
   assert.ok(CLIENT_SRC.includes("sbEl('span', 'a2a-avatar'"), '字母圆徽在列表行（mock 头像组件，用户点名保留）')

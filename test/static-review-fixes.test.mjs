@@ -774,8 +774,8 @@ test('R5-6/R5-2: reply_received 带 nudge requestId；user-initiated 回报挂 w
     assert.ok(rr.requestId, 'reply_received 带 requestId')
     const admitted = ev.find((e) => e.code === 'nudge_admitted' && e.threadId === 't-ui')
     assert.equal(rr.requestId, admitted.requestId, '与 nudge requestId 同源')
-    assert.ok(ev.some((e) => e.code === 'pinned_report' && e.sessionId === 'session-PIN' && e.status === 'queued'))
-    assert.ok(watchCalls.some((w) => w.sid === 'session-TH'), '协作会话回合挂补拍')
-    assert.ok(watchCalls.some((w) => w.sid === 'session-PIN'), 'pinned_report 置顶回合挂补拍（R5-2）')
+    assert.ok(ev.some((e) => e.code === 'pinned_report' && e.sessionId === 'session-TH' && e.status === 'queued'), 'pinned_report 落线程家会话 session-TH（r35 回报落任务的家）')
+    assert.ok(watchCalls.some((w) => w.sid === 'session-TH'), 'nudge 回合挂补拍（r35 直航家会话）')
+    assert.ok(watchCalls.some((w) => w.sid === 'session-TH'), 'pinned_report 家回合挂补拍（R5-2）')
   } finally { await plugin.stop() }
 })

@@ -127,6 +127,8 @@ test('P0-3: a2a 块声明例外旗（a2a_<flag>/a2a_exception_flags）与附件 
   const plugin = new A2AEdgeCollabPlugin({ inject: () => {} }, cfg)
   try {
     plugin.edgeSessionId = 'session-x'
+    // r35 归属收口：```a2a 块道非 rail 会话须有唯一非终态绑定才认——seed 绑定行。
+    recordThread('t-p03', 'session-pin', 'self', null, '例外旗基准')
     const att = [{ name: 'report.md', size: 12, sha: 'abcd1234' }]
     const turn = '需要人工确认的高风险操作。\n```a2a\n' + JSON.stringify({
       a2a_target: 'B',

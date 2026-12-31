@@ -27,7 +27,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 let ORIG_USERPROFILE = null
 const HOMES = []
-beforeEach(() => { ORIG_USERPROFILE = process.env.USERPROFILE })
+beforeEach(() => { ORIG_USERPROFILE = process.env.USERPROFILE; A2AEdgeCollabPlugin?._resetPrimaryClaimsForTests?.() })
 afterEach(() => {
   process.env.USERPROFILE = ORIG_USERPROFILE
   for (const h of HOMES.splice(0)) { try { rmSync(h, { recursive: true, force: true }) } catch { /* win handles */ } }
@@ -268,6 +268,7 @@ test('ADAPT-4: 旧宿主（无 register，有 resolve/list）→ 写 $DSH_HOME/.
   // 幂等：第二个实例读到一致内容 → up_to_date，不重写、不重复写日志。
   const { api: api2 } = makeLegacyHost(dshHome)
   const ctx2 = { get: (name) => name === 'agentPresets' ? api2 : undefined, inject: () => {} }
+  A2AEdgeCollabPlugin._resetPrimaryClaimsForTests() // 模拟进程重启（§12.11 幂等复检）
   const plugin2 = new A2AEdgeCollabPlugin(ctx2, cfgFor(home))
   try {
     const info2 = await plugin2._presetReady

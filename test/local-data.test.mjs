@@ -30,7 +30,7 @@ const DEV_A = 'dev-aaaaaaaaaaaaaaaaaaaaaaaa'
 let ORIG_USERPROFILE = null
 let HOMES = []
 
-beforeEach(() => { ORIG_USERPROFILE = process.env.USERPROFILE })
+beforeEach(() => { ORIG_USERPROFILE = process.env.USERPROFILE; A2AEdgeCollabPlugin?._resetPrimaryClaimsForTests?.() })
 afterEach(() => {
   process.env.USERPROFILE = ORIG_USERPROFILE
   for (const h of HOMES.splice(0)) { try { rmSync(h, { recursive: true, force: true }) } catch { /* win handles */ } }
@@ -211,7 +211,7 @@ function sessionsStub(calls, { items = null, failList = false } = {}) {
       calls.renames.push(r)
       return { title: r.title }
     },
-    prompt: async () => ({ accepted: true }),
+    prompt: async (req, signal) => { if (!signal || typeof signal.throwIfAborted !== 'function') throw new TypeError('signal.throwIfAborted is not a function'); return { accepted: true } },
   }
   return stub
 }
@@ -238,7 +238,8 @@ test('A1: 首 ensure=create+钉存+标题=displayName；复用不再 create；�
     assert.equal(calls.renames.length, 1, '标题未变不再重钉')
     // 跨重启：新实例（内存 pin 空）从账本 pin 复活，不 create；行带 cwd=
     // 对外工作区根（隔离守卫 2026-12-29：pin 复用必须 cwd 落点验证）
-    const plugin2 = new A2AEdgeCollabPlugin({ inject: () => {} }, cfg)
+    A2AEdgeCollabPlugin._resetPrimaryClaimsForTests() // 模拟进程重启（§12.11 认领表按进程）
+  const plugin2 = new A2AEdgeCollabPlugin({ inject: () => {} }, cfg)
     const calls2 = { list: 0, create: 0, renames: [] }
     plugin2.sessionController = sessionsStub(calls2, { items: [{ sessionId: 'session-edge-1', cwd: plugin2.workspaceRoot }] })
     try {
@@ -288,7 +289,7 @@ test('A1: 会话工作区锚（隔离契约 2026-12-29）——create 固定落�
     list: async () => { calls.list += 1; return { items: stub.state.items } },
     create: async (req) => { calls.create += 1; calls.createdWith.push(req); return { sessionId: 'session-edge-' + calls.create } },
     rename: async (r) => { calls.renames.push(r); return { title: r.title } },
-    prompt: async () => ({ accepted: true }),
+    prompt: async (req, signal) => { if (!signal || typeof signal.throwIfAborted !== 'function') throw new TypeError('signal.throwIfAborted is not a function'); return { accepted: true } },
   }
   plugin.sessionController = stub
   try {
@@ -299,6 +300,7 @@ test('A1: 会话工作区锚（隔离契约 2026-12-29）——create 固定落�
     assert.equal(st.edgeSessionCwd, undefined, '收敛单：工作区归属唯一真源=registry row，账本不再持 cwd 锚副本')
     // 跨重启：钉存会话死亡（list 不再含它）→ 重建仍落对外工作区根（归属稳定，
     // 不随 list 里出现的其他会话 cwd 漂移）
+    A2AEdgeCollabPlugin._resetPrimaryClaimsForTests() // 模拟进程重启（§12.11 认领表按进程）
     const plugin2 = new A2AEdgeCollabPlugin({ inject: () => {} }, cfg)
     const calls2 = { list: 0, create: 0, renames: [], createdWith: [] }
     const stub2 = {
@@ -306,7 +308,7 @@ test('A1: 会话工作区锚（隔离契约 2026-12-29）——create 固定落�
       list: async () => { calls2.list += 1; return { items: stub2.state.items } },
       create: async (req) => { calls2.create += 1; calls2.createdWith.push(req); return { sessionId: 'session-edge-' + calls2.create } },
       rename: async (r) => { calls2.renames.push(r); return { title: r.title } },
-      prompt: async () => ({ accepted: true }),
+      prompt: async (req, signal) => { if (!signal || typeof signal.throwIfAborted !== 'function') throw new TypeError('signal.throwIfAborted is not a function'); return { accepted: true } },
     }
     plugin2.sessionController = stub2
     try {
@@ -330,7 +332,7 @@ test('A1: 隔离守卫——陈旧 pin（cwd ≠ 对外工作区）弃钉重建�
     list: async () => { calls.list += 1; return { items: stub.state.items } },
     create: async (req) => { calls.create += 1; calls.createdWith.push(req); return { sessionId: 'session-edge-' + calls.create } },
     rename: async (r) => { calls.renames.push(r); return { title: r.title } },
-    prompt: async () => ({ accepted: true }),
+    prompt: async (req, signal) => { if (!signal || typeof signal.throwIfAborted !== 'function') throw new TypeError('signal.throwIfAborted is not a function'); return { accepted: true } },
   }
   plugin.sessionController = stub
   plugin.edgeSessionId = 'session-edge-1' // 模拟内存 pin（另一路径：账本 pin 同理）
@@ -359,7 +361,7 @@ test('A1: 隔离守卫（归档死态）——pin 在对外工作区但落 regis
     list: async () => { calls.list += 1; return { items: stub.state.items } },
     create: async (req) => { calls.create += 1; calls.createdWith.push(req); return { sessionId: 'session-edge-' + calls.create } },
     rename: async (r) => { calls.renames.push(r); return { title: r.title } },
-    prompt: async () => ({ accepted: true }),
+    prompt: async (req, signal) => { if (!signal || typeof signal.throwIfAborted !== 'function') throw new TypeError('signal.throwIfAborted is not a function'); return { accepted: true } },
   }
   plugin.sessionController = stub
   plugin.workspaceRegistry = { archivedSessionIds: ['session-edge-1'] } // registry 注入面；无 resolveByPath → 走 cwd 回退
@@ -377,7 +379,7 @@ test('A1: 隔离守卫（归档死态）——pin 在对外工作区但落 regis
         list: async () => { calls2.list += 1; return { items: stub2.state.items } },
         create: async () => { calls2.create += 1; return { sessionId: 'session-should-not-create' } },
         rename: async (r) => { calls2.renames.push(r); return { title: r.title } },
-        prompt: async () => ({ accepted: true }),
+        prompt: async (req, signal) => { if (!signal || typeof signal.throwIfAborted !== 'function') throw new TypeError('signal.throwIfAborted is not a function'); return { accepted: true } },
       }
       const plugin2 = new A2AEdgeCollabPlugin({ inject: () => {} }, cfg)
       plugin2.workspaceRegistry = { archivedSessionIds: [] }
@@ -421,7 +423,7 @@ test('Rev.2.7 线程会话物化——首建绑定+复用零重建；死/归档�
     list: async () => { return { items: stub.state.items } },
     create: async (req) => { calls.create += 1; calls.createdWith.push(req); return { sessionId: 'session-TH-' + calls.create } },
     rename: async (r) => { calls.renames.push(r); return { title: r.title } },
-    prompt: async () => ({ accepted: true }),
+    prompt: async (req, signal) => { if (!signal || typeof signal.throwIfAborted !== 'function') throw new TypeError('signal.throwIfAborted is not a function'); return { accepted: true } },
   }
   plugin.sessionController = stub
   try {
@@ -480,7 +482,7 @@ test('Rev.2.7 poller 按线程路由——两线程信封注入各自协作会�
     list: async () => ({ items: [{ sessionId: 'session-PIN', cwd: join(process.env.USERPROFILE, 'ws'), blank: false }] }),
     create: async (req) => { created.push(req); return { sessionId: 'session-TH-' + created.length } },
     rename: async () => ({ title: 'x' }),
-    prompt: async (req) => { prompts.push(req); return { accepted: true } },
+    prompt: async (req, signal) => { if (!signal || typeof signal.throwIfAborted !== 'function') throw new TypeError('signal.throwIfAborted is not a function'); prompts.push(req); return { accepted: true } },
     inspect: async () => ({ events: [] }),
   }
   try {
@@ -488,25 +490,26 @@ test('Rev.2.7 poller 按线程路由——两线程信封注入各自协作会�
     await new Promise((r) => setTimeout(r, 120))
     assert.equal(prompts.length, 2, '两线程各一拍注入')
     const sids = prompts.map((p) => p.sessionId)
-    assert.ok(!sids.includes('session-PIN'), '置顶会话零协作流量')
-    assert.notEqual(sids[0], sids[1], '两线程各落各自会话')
+    // r35 可玩版①（协调线修正）：唤醒落线程家会话——两线程各自注入自己的绑定
+    // 会话（session-TH-1/2），置顶 rail 零流量（rail 只承载用户对话/交办）。
+    assert.ok(sids.includes('session-TH-1') && sids.includes('session-TH-2'), 'nudge 各落线程家会话（r35）')
+    assert.ok(sids.every((s) => s !== 'session-PIN'), '置顶会话零流量（rail 不收协作注入）')
     assert.match(prompts[0].content[0].text, /R1 主题/, '线程上下文随注入')
     assert.match(prompts[1].content[0].text, /R2 主题/, '线程上下文随注入')
     // Rev.2.9 会话上下文隔离：线程 X 的注入不得含线程 Y 的消息正文/主题
-    // （通讯簿元数据白名单=联系人摘要行，允许在场）
     assert.ok(!prompts[0].content[0].text.includes('R2 主题'), '线程 1 注入不含线程 2 主题')
     assert.ok(!prompts[1].content[0].text.includes('R1 主题'), '线程 2 注入不含线程 1 主题')
     assert.ok(!prompts[0].content[0].text.includes('R2 主题 正文'), '线程 1 注入不含线程 2 正文')
     assert.ok(!prompts[1].content[0].text.includes('R1 主题 正文'), '线程 2 注入不含线程 1 正文')
-    assert.match(prompts[0].content[0].text, /联系人簿/, '通讯簿元数据白名单在场（允许）')
+    assert.ok(!prompts[0].content[0].text.includes('联系人簿'), '名单块每回合复读退场（2026-12-31 瘦身令②；名单在 preset 系统上下文版本化注入）')
     const led = JSON.parse(readFileSync(d('a2a-threads.json'), 'utf8'))
-    assert.equal(led.threads['t-th-1']?.sessionId, sids[0], '线程→会话绑定持久（t-th-1）')
-    assert.equal(led.threads['t-th-2']?.sessionId, sids[1], '线程→会话绑定持久（t-th-2）')
+    assert.equal(led.threads['t-th-1']?.sessionId, 'session-TH-1', '线程→联系窗会话绑定持久（t-th-1；stub create 物化序）')
+    assert.equal(led.threads['t-th-2']?.sessionId, 'session-TH-2', '线程→联系窗会话绑定持久（t-th-2）')
     assert.deepEqual(created[0], { workspaceId: 'ws-1', agentPreset: EDGE_PRESET_ID }, '物化走对外工作区+edge preset')
   } finally { await plugin.stop() }
 })
 
-test('联系人感知——nudge 上下文注入联系人摘要；零联系人注入如实一行（只读，无写簿工具）', async () => {
+test('联系人感知——nudge 条目名走 contacts v2 解析链；名单块退场（摘要只在 preset 系统上下文）', async () => {
   makeHome()
   const inbox = d(join('a2a-data', 'inbox'))
   mkdirSync(inbox, { recursive: true })
@@ -521,7 +524,7 @@ test('联系人感知——nudge 上下文注入联系人摘要；零联系人�
     list: async () => ({ items: [{ sessionId: 'session-PIN', cwd: join(process.env.USERPROFILE, 'ws'), blank: false }] }),
     create: async () => ({ sessionId: 'session-TH-' + (prompts.length + 1) }),
     rename: async () => ({ title: 'x' }),
-    prompt: async (req) => { prompts.push(req); return { accepted: true } },
+    prompt: async (req, signal) => { if (!signal || typeof signal.throwIfAborted !== 'function') throw new TypeError('signal.throwIfAborted is not a function'); prompts.push(req); return { accepted: true } },
     inspect: async () => ({ events: [] }),
   }
   try {
@@ -532,8 +535,8 @@ test('联系人感知——nudge 上下文注入联系人摘要；零联系人�
     await new Promise((r) => setTimeout(r, 120))
     assert.equal(prompts.length, 1)
     const text = String(prompts[0].content?.[0]?.text ?? '')
-    assert.match(text, /联系人簿（1 个联系人，名字可作 a2a_target\/工具 target）/, '摘要注入')
-    assert.match(text, /对外智能体-B（设备尾号 999999，信任态未知（不可协作），最近协作 2026-12-29）/, '名称+尾号+信任+最近协作')
+    assert.match(text, /【来自 对外智能体-B】/, '条目名走 contacts v2 解析链（联系人感知保留在条目名）')
+    assert.ok(!text.includes('联系人簿'), '名单块每回合复读退场（2026-12-31 瘦身令②）')
     // 零联系人：如实一行（新线程 id：上一段的 t-c1 已绑定死态会话，Rev.2.8③
     // 会走清映射路径不注入——换新线程直测零联系人分支）
     writeFileSync(d('a2a-threads.json'), JSON.stringify({ schemaVer: 2, threads: {} }), 'utf8')
@@ -543,6 +546,7 @@ test('联系人感知——nudge 上下文注入联系人摘要；零联系人�
     mkdirSync(join(inbox, '.processed'), { recursive: true })
     writeFileSync(join(inbox, 'B-c2.json'), JSON.stringify(envOf('e-c2', 't-c2', '联系人感知二')), 'utf8')
     const prompts2 = []
+    A2AEdgeCollabPlugin._resetPrimaryClaimsForTests() // 模拟进程重启（§12.11 认领表按进程）
     const plugin2 = new A2AEdgeCollabPlugin({ inject: () => {} }, cfg)
     plugin2.workspaceRegistry = plugin.workspaceRegistry
     plugin2.edgeSessionId = 'session-PIN'
@@ -559,8 +563,105 @@ test('联系人感知——nudge 上下文注入联系人摘要；零联系人�
       await plugin2.pollInboxNudge()
       await new Promise((r) => setTimeout(r, 120))
       assert.equal(prompts2.length, 1)
-      assert.match(String(prompts2[0].content?.[0]?.text ?? ''), /当前无已配对联系人/, '零联系人如实声明')
+      // 零联系人：条目名回退信封 from 原始名（诚实降级）；名单块零联系人行不再注入
+      assert.match(String(prompts2[0].content?.[0]?.text ?? ''), /【来自 对外智能体-B】/, '零联系人条目名回退原始 from')
+      assert.ok(!String(prompts2[0].content?.[0]?.text ?? '').includes('当前无已配对联系人'), '名单块零联系人行随退场')
     } finally { await plugin2.stop() }
+  } finally { await plugin.stop() }
+})
+
+test('letter_in 数据位——入站信确认入窗即发（body 逐字）；重拍幂等（envelopeId 恰好一次）', async () => {
+  makeHome()
+  const DEV_B = 'dev-bbbbbbbbbbbbbbbbbbbbbbbb'
+  const inbox = d(join('a2a-data', 'inbox'))
+  mkdirSync(inbox, { recursive: true })
+  const cfg = { edgeServices: false, selfName: 'A', workspaceRoot: join(process.env.USERPROFILE, 'ws'), approvalGate: 'off' }
+  const plugin = new A2AEdgeCollabPlugin({ inject: () => {} }, cfg)
+  plugin.workspaceRegistry = { list: () => [{ id: 'ws-1', title: '对外工作区', path: join(process.env.USERPROFILE, 'ws') }], archivedSessionIds: [] }
+  const created = []; const prompts = []
+  lifecycleStub(plugin, created, prompts)
+  const readLetterIns = () => {
+    const logFile = d(join('a2a-logs', 'a2a.log'))
+    if (!existsSync(logFile)) return []
+    return readFileSync(logFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((l) => l.code === 'letter_in')
+  }
+  try {
+    writeFileSync(join(inbox, 'B-li.json'), JSON.stringify({
+      id: 'li-1', threadId: 't-li', from: '对外智能体-B', fromDeviceId: DEV_B, to: 'A', toDeviceId: DEV_A,
+      subject: '链路自检', body: '收到 ping-自检-005822，回执确认。\n第二行逐字在场。',
+      ts: new Date().toISOString(),
+    }))
+    plugin.seenInbox = new Set()
+    await plugin.pollInboxNudge()
+    await new Promise((r) => setTimeout(r, 120))
+    let events = readLetterIns()
+    assert.equal(events.length, 1, 'letter_in 恰好一条')
+    const ev = events[0]
+    assert.equal(ev.level, 'info', 'level=info')
+    assert.equal(ev.envelopeId, 'li-1', 'envelopeId 在场')
+    assert.equal(ev.threadId, 't-li', 'threadId 在场')
+    assert.equal(ev.peer, '对外智能体-B', 'peer=来信人名（与 letter_out 键对称）')
+    assert.equal(ev.peerDeviceId, DEV_B, 'peerDeviceId 在场')
+    assert.equal(ev.from, '对外智能体-B', 'from 别名在场（client d.peer ?? d.from 兜底链）')
+    assert.equal(ev.subject, '链路自检', 'subject 在场')
+    // body 键在场但日志通道按 logger 秘密卫生规则 redact（lib/logger.mjs body→[redacted len=N]）——
+    // 逐字正文的真源=信封文件（.processed 处理件），client 行渲染按 envelopeId 取原文件，不取日志。
+    assert.match(String(ev.body), /^\[redacted len=\d+\]$/, 'body 键在场（日志通道按秘密卫生 redact——真源=信封文件）')
+    const processed = JSON.parse(readFileSync(join(inbox, '.processed', 'B-li.json'), 'utf8'))
+    assert.equal(processed.body, '收到 ping-自检-005822，回执确认。\n第二行逐字在场。', '逐字正文真源=信封处理件（含换行，禁吞字）')
+    assert.ok(ev.sessionId, 'sessionId=联系窗绑定会话在场')
+    // 重拍幂等：信件回退未读重评（seenInbox 移除）→ 不重发
+    plugin.seenInbox.delete('B-li.json')
+    await plugin.pollInboxNudge()
+    await new Promise((r) => setTimeout(r, 120))
+    events = readLetterIns()
+    assert.equal(events.filter((e) => e.envelopeId === 'li-1').length, 1, '重拍不重发（envelopeId 幂等恰好一次）')
+  } finally { await plugin.stop() }
+})
+
+test('letter_in peerDeviceId 硬保证——①env 直取 ②账本回退 ③全缺=不发+warn（显示名绝不充当设备 id）', async () => {
+  makeHome()
+  const DEV_B = 'dev-bbbbbbbbbbbbbbbbbbbbbbbb'
+  const cfg = { edgeServices: false, selfName: 'A', workspaceRoot: join(process.env.USERPROFILE, 'ws'), approvalGate: 'off' }
+  const plugin = new A2AEdgeCollabPlugin({ inject: () => {} }, cfg)
+  const readLetterIns = () => {
+    const logFile = d(join('a2a-logs', 'a2a.log'))
+    if (!existsSync(logFile)) return []
+    return readFileSync(logFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((l) => l.code === 'letter_in')
+  }
+  const readWarns = () => {
+    const logFile = d(join('a2a-logs', 'a2a.log'))
+    if (!existsSync(logFile)) return []
+    return readFileSync(logFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((l) => l.code === 'letter_in_no_device')
+  }
+  try {
+    // ① env.fromDeviceId 直取（真机形态 dev-+24hex）
+    const ok1 = plugin._emitLetterIn({ id: 'pd-1', from: '对外智能体-B', fromDeviceId: DEV_B, subject: 's', body: 'b' }, 't-pd', 'session-win')
+    assert.equal(ok1, true, '①fromDeviceId 在场 → 发')
+    assert.equal(readLetterIns().find((e) => e.envelopeId === 'pd-1')?.peerDeviceId, DEV_B, '①peerDeviceId===env.fromDeviceId')
+    // ② env 缺 fromDeviceId → 线程账本行 peerDeviceId 回退
+    recordThread('t-pd-fb', null, 'peer', 'dev-aaaaaaaaaaaaaaaaaaaaaaaa', '主题', { peerDeviceId: DEV_B, peerName: '对外智能体-B' })
+    const ok2 = plugin._emitLetterIn({ id: 'pd-2', from: '对外智能体-B', subject: 's', body: 'b' }, 't-pd-fb', 'session-win')
+    assert.equal(ok2, true, '②账本回退 → 发')
+    assert.equal(readLetterIns().find((e) => e.envelopeId === 'pd-2')?.peerDeviceId, DEV_B, '②peerDeviceId=账本行 peerDeviceId')
+    // ②b contacts v2 按来信名回退（无账本行）
+    writeFileSync(d('a2a-contacts.json'), JSON.stringify({ schemaVer: 2, contacts: { [DEV_B]: { deviceId: DEV_B, displayName: '对外智能体-B', createdAt: 'x', updatedAt: 'x' } } }), 'utf8')
+    const ok2b = plugin._emitLetterIn({ id: 'pd-2b', from: '对外智能体-B', subject: 's', body: 'b' }, 't-none', 'session-win')
+    assert.equal(ok2b, true, '②b contacts 按名回退 → 发')
+    assert.equal(readLetterIns().find((e) => e.envelopeId === 'pd-2b')?.peerDeviceId, DEV_B, '②b peerDeviceId=contacts deviceId')
+    // ③ 全缺（无 fromDeviceId/无账本行/无名匹配）→ 不发 + letter_in_no_device warn
+    const ok3 = plugin._emitLetterIn({ id: 'pd-3', from: '陌生来客', subject: 's', body: 'b' }, 't-none', 'session-win')
+    assert.equal(ok3, false, '③全缺 → 不发事件')
+    assert.equal(readLetterIns().filter((e) => e.envelopeId === 'pd-3').length, 0, '③零 letter_in（宁缺毋假）')
+    assert.ok(readWarns().some((w) => w.envelopeId === 'pd-3' && w.level === 'warn'), '③letter_in_no_device warn 在场')
+    // ③b 形状门：fromDeviceId 在场但非真机形态且无任何回退可解析 → 判无效不发
+    const ok3b = plugin._emitLetterIn({ id: 'pd-3b', from: '陌生来客', fromDeviceId: '陌生来客', subject: 's', body: 'b' }, 't-none', 'session-win')
+    assert.equal(ok3b, false, '③b 形状门：非真机形态且回退全缺 → 判无效不发')
+    assert.equal(readLetterIns().filter((e) => e.envelopeId === 'pd-3b').length, 0, '③b 零 letter_in（宁缺毋假）')
+    // ③c 形状门自愈：fromDeviceId 非真机形态但来信名命中 contacts → 用 contacts 真设备 id
+    const ok3c = plugin._emitLetterIn({ id: 'pd-3c', from: '对外智能体-B', fromDeviceId: '对外智能体-B', subject: 's', body: 'b' }, 't-none', 'session-win')
+    assert.equal(ok3c, true, '③c 形状无效但名可解析 → contacts 真设备 id 自愈')
+    assert.equal(readLetterIns().find((e) => e.envelopeId === 'pd-3c')?.peerDeviceId, DEV_B, '③c peerDeviceId=contacts 真设备 id（显示名不入）')
   } finally { await plugin.stop() }
 })
 
@@ -649,7 +750,7 @@ test('R2.11: 置顶发起的 dispatchFromBlock 新线程首记 origin=user-initi
 test('LOG: 分级日志——info 级无 debug 噪音；debug 级全量；双落点 stdout+滚动文件', async () => {
   makeHome()
   const cfg = { edgeServices: false, selfName: 'A', workspaceRoot: join(process.env.USERPROFILE, 'ws'), logLevel: 'debug' }
-  const plugin = new A2AEdgeCollabPlugin({ inject: () => {} }, cfg)
+  const plugin = new A2AEdgeCollabPlugin({ inject: () => {}, on: () => () => {} }, cfg)
   try {
     plugin.log.event('debug', 'gate_decision', { envelopeId: 'm-x', threadId: 't-x', note: 'action=nudge direct' })
     plugin.log.event('info', 'queued_local', { envelopeId: 'm-x', threadId: 't-x', peer: 'dev-b', note: 'via=test' })
@@ -658,7 +759,7 @@ test('LOG: 分级日志——info 级无 debug 噪音；debug 级全量；双落
     assert.ok(existsSync(logFile), '日志文件落 <dataDir>/a2a-logs/a2a.log')
     const lines = readFileSync(logFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l))
     const codes = lines.map((l) => l.code)
-    assert.deepEqual(codes, ['boot', 'edge_workspace_ensure', 'gate_decision', 'queued_local', 'fence_denied'], 'debug 级全量落文件（含 boot 与构造期 workspace ensure）')
+    assert.deepEqual(codes, ['boot', 'edge_workspace_ensure', 'isolation_guard_armed', 'contact_gate_bus_check', 'contact_gate_armed', 'gate_decision', 'queued_local', 'fence_denied'], 'debug 级全量落文件（含 boot、构造期 workspace ensure 与围栏/直达闸挂载行——2026-12-31 根因批后 ctx.on 可用即如实挂载）')
     for (const l of lines) {
       assert.ok(l.ts, '每行带时间戳')
       assert.ok(l.level, '每行带级别')
@@ -671,7 +772,7 @@ test('LOG: 分级日志——info 级无 debug 噪音；debug 级全量；双落
   // info 级：文件仍写全级别（含 debug）；仅 stdout 按级别过滤（debug 不出 stdout）
   makeHome()
   const cfg2 = { edgeServices: false, selfName: 'A', workspaceRoot: join(process.env.USERPROFILE, 'ws') }
-  const plugin2 = new A2AEdgeCollabPlugin({ inject: () => {} }, cfg2)
+  const plugin2 = new A2AEdgeCollabPlugin({ inject: () => {}, on: () => () => {} }, cfg2)
   const origWarn = console.warn
   const stdoutWarns = []
   try {
@@ -816,7 +917,7 @@ function lifecycleStub(plugin, created, prompts, renames = []) {
     }),
     create: async (req) => { created.push(req); return { sessionId: 'session-TH-' + created.length } },
     rename: async (r) => { renames.push(r); return { title: r.title } },
-    prompt: async (req) => { prompts.push(req); return { accepted: true } },
+    prompt: async (req, signal) => { if (!signal || typeof signal.throwIfAborted !== 'function') throw new TypeError('signal.throwIfAborted is not a function'); prompts.push(req); return { accepted: true } },
     inspect: async () => ({ events: [] }),
   }
 }
@@ -855,7 +956,7 @@ test('P0-1: 生命周期串通——发信 arm → 回执清 outstanding+计轮 
     assert.equal(led['t-life'].outstanding, null, '回执到达清 outstanding')
     assert.equal(led['t-life'].rounds, 0, 'user-initiated 结果回报不计自动回信轮')
     assert.equal(led['t-life'].state, 'open')
-    assert.ok(prompts.some((p) => p.sessionId !== 'session-PIN'), '协作会话 nudge 在场')
+    assert.ok(prompts.some((p) => /【来自 对外智能体-B】/.test(JSON.stringify(p.content))), '协作 nudge 在场（rail 改道后落 rail 会话，按内容判定 §12.7）')
     // 模拟模型回合完成（watchTurnDispatch 清在途登记）——审计 #1 在途期间不得收口
     plugin._inflight.clear()
     // R16：outbox 仍有该线程待发信封时不得静默收口——模拟 P3 数据面送达（peer ack 清 outbox）
@@ -973,7 +1074,7 @@ test('P1-7: threadSend 首行填 subject + peer 落账本；queueList 对端回�
     plugin.seenInbox = new Set()
     await plugin.pollInboxNudge()
     await new Promise((r) => setTimeout(r, 120))
-    assert.ok(renames.some((x) => x.title === '对外智能体-B · 来件主题'), '接收端物化会话标题=对端名·主题')
+    assert.ok(renames.some((x) => x.title === '小北 · 来件主题'), '接收端物化会话标题=对端名·主题（r35：簿内真名权威，压过对端自称名）')
   } finally { await plugin.stop() }
 })
 
@@ -1034,7 +1135,7 @@ test('P1-8: ensureThreadSession 按 path 键控选对外工作区 row（同 titl
     list: async () => ({ items: [] }),
     create: async (req) => { createdWith.push(req); return { sessionId: 'session-B1' } },
     rename: async (r) => ({ title: r.title }),
-    prompt: async () => ({ accepted: true }),
+    prompt: async (req, signal) => { if (!signal || typeof signal.throwIfAborted !== 'function') throw new TypeError('signal.throwIfAborted is not a function'); return { accepted: true } },
   }
   try {
     const sid = await plugin.ensureThreadSession('t-ws', { peerName: 'B', subject: '主题' })
@@ -1065,12 +1166,15 @@ test('P2-12: user-initiated 结果回报 → force-None 抑制自动回执；nud
     await plugin.pollInboxNudge()
     await new Promise((r) => setTimeout(r, 120))
     assert.ok(plugin._forceNone.get('t-ui') > Date.now(), 'user-initiated 结果回报置 force-None')
-    const collabPrompt = prompts.find((p) => p.sessionId !== 'session-PIN')
-    assert.ok(collabPrompt, '协作会话 nudge 仍注入（用户看结果）')
+    const collabPrompt = prompts.find((p) => /【来自 /.test(String(p.content?.[0]?.text ?? '')))
+    assert.ok(collabPrompt, '协作 nudge 仍注入（r35 直航线程家会话）')
     const txt = String(collabPrompt.content?.[0]?.text ?? '')
-    assert.match(txt, /a2a_target 必须置 null/, 'nudge 指示不要回信')
-    assert.match(txt, /禁止调用提问/, 'nudge 提示词无人值守禁提问')
-    assert.ok(prompts.some((p) => p.sessionId === 'session-PIN' && /自动回报/.test(String(p.content?.[0]?.text ?? ''))), '置顶结果回报保留')
+    assert.ok(!/无需向对端回信|请逐条如实处理/.test(txt), '§12.13：窗内消息体零协议指令（回信指引移运行时上下文）')
+    assert.doesNotMatch(txt, /a2a_target/, '零协议教写（裸 JSON 上屏根因已拔）')
+    assert.ok(!/禁止调用提问/.test(txt), '窗内消息体零无人值守指令（运行时上下文承载）')
+    // r35 回报落任务的家：家=线程行 sessionId（物化后的绑定会话）
+    const homeSidP212 = threadsLedger().threads['t-ui']?.sessionId
+    assert.ok(homeSidP212 && prompts.some((p) => p.sessionId === homeSidP212 && /^【来自 .+ · 回复/m.test(String(p.content?.[0]?.text ?? ''))), '结果回报落线程家会话（r35）')
     // 模型尝试再回执 → force-None 抑制，不落任何出站信封
     const sid = threadsLedger().threads['t-ui']?.sessionId
     assert.ok(sid, '线程会话已绑定')
@@ -1296,11 +1400,12 @@ test('#14: user-initiated 线程显式 noReply:false → 提示词允许回信�
     }))
     plugin.seenInbox = new Set()
     await plugin.pollInboxNudge(); await sleep(120)
-    const collabPrompt = prompts.find((p) => p.sessionId !== 'session-PIN')
-    assert.ok(collabPrompt)
+    const collabPrompt = prompts.find((p) => /【来自 /.test(String(p.content?.[0]?.text ?? '')))
+    assert.ok(collabPrompt, '协作 nudge 在场（rail 改道后按内容判定 §12.7）')
     const txt = String(collabPrompt.content?.[0]?.text ?? '')
-    assert.match(txt, /a2a 代码块/, '显式 noReply:false → 提示词允许回信（旧实现仍禁回信）')
-    assert.doesNotMatch(txt, /a2a_target 必须置 null/, '不再错误禁止回信')
+    assert.ok(txt.includes('【来自 对外智能体-B】') || txt.includes('【来自 '), '来信原文条目在场（窗内可见=信体逐字）')
+    assert.ok(!/如需回信，调用 a2a_send 工具/.test(txt), '§12.13：工具回信指引不进窗内消息体（运行时上下文承载）')
+    assert.doesNotMatch(txt, /a2a_target/, '零协议教写')
     assert.equal(plugin._forceNone.get('t-m3'), undefined, '显式 noReply:false 不置 force-None')
     const sid = threadsLedger().threads['t-m3'].sessionId
     await plugin.dispatchFromBlock('```a2a\n{"a2a_target":"对外智能体-B","a2a_body":"对端要回执的确认"}\n```', sid)
@@ -1421,7 +1526,7 @@ test('#18: 工作区 row 改名后仍按 path 命中（guard/ensureThreadSession
     list: async () => ({ items: [] }),
     create: async (req) => { createdWith.push(req); return { sessionId: 'session-R1' } },
     rename: async (r) => ({ title: r.title }),
-    prompt: async () => ({ accepted: true }),
+    prompt: async (req, signal) => { if (!signal || typeof signal.throwIfAborted !== 'function') throw new TypeError('signal.throwIfAborted is not a function'); return { accepted: true } },
   }
   try {
     const sid = await plugin.ensureThreadSession('t-ren', { peerName: 'B', subject: '改名主题' })
@@ -1782,7 +1887,8 @@ test('审计#12: 旧线程行 initiator=self 无 origin → 派生 user-initiate
     plugin.seenInbox = new Set()
     await plugin.pollInboxNudge(); await sleep(120)
     assert.ok(plugin._forceNone.get('t-old-origin') > Date.now(), '旧行派生 user-initiated → 结果回报置 force-None')
-    assert.ok(prompts.some((p) => p.sessionId === 'session-PIN' && /自动回报/.test(String(p.content?.[0]?.text ?? ''))), '置顶结果回报生效')
+    const homeSidA12 = threadsLedger().threads['t-old-origin']?.sessionId
+    assert.ok(homeSidA12 && prompts.some((p) => p.sessionId === homeSidA12 && /^【来自 .+ · 回复/m.test(String(p.content?.[0]?.text ?? ''))), '结果回报落线程家会话（r35；旧行无标记按家路由）')
     assert.equal(threadsLedger().threads['t-old-origin'].origin, 'user-initiated', '账本 origin 补写')
   } finally { await plugin.stop() }
 })

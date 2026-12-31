@@ -2274,9 +2274,13 @@ test('R22-C1: 收起态规则一律后缀匹配——禁止写死版本 hash 的
   }
 })
 
-test('R22-C2: 收起态四组规则逐条在案——tab 条藏 / agentview 覆盖层藏（源序在 data-open 规则后）/ 入口行纯图标 / res 菜单 label 藏', () => {
-  // ① tab 条整条藏（Rev.2.5m 口径：窄轨无 tab 概念）
-  assert.ok(SRC.includes('[class*="_collapsed"] .a2a-tabs{display:none}'), 'tab 条收起态整条藏')
+test('R22-C2: 收起态四组规则逐条在案——tab 条图标钮 / agentview 覆盖层藏（源序在 data-open 规则后）/ 入口行纯图标 / res 菜单 label 藏', () => {
+  // ① tab 条收起态=图标钮模式（r35 轻微项2：入口恒在——旧 display:none=入口
+  //    宽度 0 不存在，走查线实测 NOTFOUND；新法 label 藏、icon 现仍有真实宽度）
+  assert.ok(!SRC.includes('[class*="_collapsed"] .a2a-tabs{display:none}'), '排他：tab 条收起态整条藏废除（入口不得消失）')
+  assert.ok(SRC.includes('[class*="_collapsed"] .a2a-tabs{display:flex'), 'tab 条收起态图标钮模式在锤')
+  assert.ok(SRC.includes('[class*="_collapsed"] .a2a-tab-label{display:none}'), 'tab label 收起藏')
+  assert.ok(SRC.includes('[class*="_collapsed"] .a2a-tab-ic{display:inline-flex}'), 'tab icon 收起现（真实宽度）')
   // ② agentview fixed 覆盖层随收起整层藏；必须排在 [data-open="1"] 展开规则之后
   //    （同特异性按源序取胜——排前面会被展开规则反超，收起态仍浮层）
   const avOpenIdx = SRC.indexOf('.a2a-agentview[data-open="1"]{display:flex}')

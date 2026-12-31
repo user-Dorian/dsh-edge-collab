@@ -26,7 +26,7 @@ const wsinfo = await import('../lib/workspace-info.mjs')
 
 const HOMES = []
 let ORIG_USERPROFILE = null
-beforeEach(() => { ORIG_USERPROFILE = process.env.USERPROFILE })
+beforeEach(() => { ORIG_USERPROFILE = process.env.USERPROFILE; A2AEdgeCollabPlugin?._resetPrimaryClaimsForTests?.() })
 afterEach(() => {
   process.env.USERPROFILE = ORIG_USERPROFILE
   for (const h of HOMES.splice(0)) { try { rmSync(h, { recursive: true, force: true }) } catch { /* win handles */ } }
@@ -289,6 +289,7 @@ test('R23-B2: 路径口径——workspaceRoot 按 home-paths 归一（$DSH_HOME 
     assert.equal(out.entries, undefined, '缺省不列目录')
     // cfg.workspaceRoot 反斜杠+尾斜杠拼写归一（home-paths 统一口径）
     const messy = join(home, 'ws-messy') + '\\'
+    A2AEdgeCollabPlugin._resetPrimaryClaimsForTests() // 模拟进程重启（§12.11）
     const pair2 = makeCtxDispatching()
     const plugin2 = new A2AEdgeCollabPlugin(pair2.ctx, cfgFor(home, { workspaceRoot: messy }))
     try {
@@ -334,6 +335,7 @@ test('R23-B3: list 只读列目录——条目形状/排序/硬上限/不可读�
     // 工作区根，指向「文件路径」使其不可创建也不可读（ENOTDIR）。
     const filePath = join(home, 'occupied.txt')
     writeFileSync(filePath, 'x')
+    A2AEdgeCollabPlugin._resetPrimaryClaimsForTests() // 模拟进程重启（§12.11）
     const pair3 = makeCtxDispatching()
     const plugin3 = new A2AEdgeCollabPlugin(pair3.ctx, cfgFor(home, { workspaceRoot: filePath }))
     try {
@@ -362,6 +364,7 @@ test('R23-B4: 生命周期——tools 服务缺席如实 warn 不崩溃；stop �
   }
   // ② stop 释放 disposer（恰一次）
   {
+    A2AEdgeCollabPlugin._resetPrimaryClaimsForTests() // 新块=模拟新进程（§12.11）
     const { ctx, state } = makeCtxDispatching()
     const plugin = new A2AEdgeCollabPlugin(ctx, cfgFor(home))
     assert.equal(state.defs.length, 1, '工具已注册')
@@ -372,6 +375,7 @@ test('R23-B4: 生命周期——tools 服务缺席如实 warn 不崩溃；stop �
   }
   // ③ inject 同步抛错：构造不炸（工具缺席=诚实降级；其余服务 no-op）
   {
+    A2AEdgeCollabPlugin._resetPrimaryClaimsForTests() // 新块=模拟新进程（§12.11）
     const ctx = { get: () => undefined, inject: (names, cb) => { if (Array.isArray(names) && names.includes('tools')) throw new Error('service not ready') } }
     const plugin = new A2AEdgeCollabPlugin(ctx, cfgFor(home))
     try { assert.ok(true, '构造存活') } finally { await plugin.stop() }

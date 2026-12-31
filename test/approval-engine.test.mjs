@@ -352,7 +352,7 @@ function stubSessions(plugin, prompts) {
     list: async () => ({ items: [{ sessionId: 'session-x', cwd: plugin.workspaceRoot }] }),
     create: async () => ({ sessionId: 'session-NEW' }),
     rename: async (r) => ({ title: r.title }),
-    prompt: async (req) => { prompts.push(req); return { accepted: true } },
+    prompt: async (req, signal) => { if (!signal || typeof signal.throwIfAborted !== 'function') throw new TypeError('signal.throwIfAborted is not a function'); prompts.push(req); return { accepted: true } },
   }
   return plugin
 }
@@ -386,7 +386,7 @@ test('E4/R2.11: 默认直通零卡直达；例外旗信 pending 卡 → 本拍�
   assert.equal(ok.ok, true)
   await p2.pollInboxNudge()
   assert.equal(prompts.length, 1, '批准后下一拍恢复 auto-reply nudge')
-  assert.equal(prompts[0].sessionId, 'session-NEW', 'nudge 落在该线程的协作会话（Rev.2.7 会话域分离；stub create 物化 session-NEW）')
+  assert.notEqual(prompts[0].sessionId, 'session-x', 'rail 零流量（r35：nudge 直航线程家会话）')
   assert.match(String(prompts[0].content?.[0]?.text ?? ''), /帮我跑个基准/, '信封正文随 nudge 内联直达（本包无读信工具）')
 })
 
@@ -470,7 +470,11 @@ test('E6/F1 (R14 逐信封跳过): 冷启动混流——held 信不阻塞非 hel
   // Rev.2.10 self 线程置顶回报共 2 条），x1 内容绝不进入任何 prompt。
   assert.equal(prompts.length, 2, '非 held 信当拍放行（nudge + self 线程结果回报）')
   assert.ok(!prompts.some((p) => /请帮我完成X/.test(JSON.stringify(p.content))), 'held 信正文不得进入 prompt')
-  assert.ok(prompts.some((p) => p.sessionId === 'session-x' && /自动回报/.test(String(p.content?.[0]?.text ?? ''))), '置顶回报在场（Rev.2.10 第 1 条）')
+  const repE4 = prompts.find((p) => /^【来自 .+ · 回复/m.test(String(p.content?.[0]?.text ?? '')))
+  // 本格 fixture 家=rail 同 id（recordThread 't-y1','session-x'）——回报落家即落
+  // session-x（家=rail 语义，非错位）；验证「落家」以账本行 sessionId 为准。
+  const homeSidE6 = JSON.parse(readFileSync(join(home, '.dsh', 'a2a-threads.json'), 'utf8')).threads?.['t-y1']?.sessionId
+  assert.ok(repE4 && String(repE4.sessionId) === String(homeSidE6 ?? ''), '结果回报落线程家会话（r35 家会话裁定）')
   const eng = createApprovalEngine({})
   const pending = eng.listApprovals().pending
   assert.equal(pending.length, 1, '只有例外旗信 X 入卡（Y 是 self 发起线程的回流，直通类）')
@@ -542,13 +546,18 @@ test('R2.10: user-initiated 线程回复免卡直达（E1 既有矩阵）+ 置�
   stubSessions(plugin, prompts)
   plugin.seenInbox = null
   await plugin.pollInboxNudge()
-  // user-initiated 回流=noReply 免卡（E1 矩阵既有语义）→ 同拍直达
-  const threadPrompts = prompts.filter((p) => p.sessionId === 'session-NEW')
-  const pinnedPrompts = prompts.filter((p) => p.sessionId === 'session-x')
-  assert.equal(threadPrompts.length, 1, '回复注入协作会话（Rev.2.7 不变）')
-  assert.equal(pinnedPrompts.length, 1, 'user-initiated：置顶会话追加一条结果回报（Rev.2.10 第 1 条——挂监听的机制保证）')
-  const report = String(pinnedPrompts[0].content?.[0]?.text ?? '')
-  assert.match(report, /自动回报/, '回报=知情即可语义')
+  await new Promise((r) => setTimeout(r, 250)) // r35 回报 async 化：等回报分支落账
+  // user-initiated 回流=noReply 免卡（E1 矩阵既有语义）→ 同拍直达；r35 起 nudge
+  // 与结果回报均落线程家会话（任务的家=交代的会话；rail 零流量）。
+  assert.equal(prompts.length, 2, '回复 nudge（家会话）+ 结果回报（家会话），共两条')
+  const nudge = prompts.find((p) => /【来自 /.test(String(p.content?.[0]?.text ?? '')))
+  const reportPrompts = prompts.filter((p) => /^【来自 .+ · 回复/m.test(String(p.content?.[0]?.text ?? '')))
+  assert.equal(reportPrompts.length, 1, '结果回报恰一条')
+  assert.equal(prompts.filter((p) => p.sessionId === 'session-x').length, 0, 'rail 零流量（排他）')
+  const report = String(reportPrompts[0]?.content?.[0]?.text ?? '')
+  assert.ok(nudge && nudge.sessionId !== 'session-x', '回复 nudge 注入线程家会话（r35）')
+  assert.match(String(nudge?.content?.[0]?.text ?? ''), /帮我跑个基准/, 'nudge 含回复正文')
+  assert.match(report, / · 回复「/, '回报=纯可见形态（r35-p4 W5）')
   assert.match(report, /帮我跑个基准/, '回报含线程主题')
   assert.match(report, /请对样例仓库做一轮性能基准/, '回报含回复正文摘要')
 })
@@ -563,8 +572,10 @@ test('R2.10: peer-initiated 线程零播报置顶——plain 信零卡直达，n
   const eng = createApprovalEngine({})
   assert.equal(eng.pendingCount(), 0, 'R2.11：plain 信零卡直通')
   const pinnedPrompts = prompts.filter((p) => p.sessionId === 'session-x')
-  assert.equal(prompts.length, 1, '只有协作会话 nudge')
-  assert.equal(pinnedPrompts.length, 0, 'peer-initiated：置顶零播报（Rev.2.10 第 2 条）')
+  assert.equal(prompts.length, 1, '只有 nudge（落线程家会话）')
+  assert.equal(pinnedPrompts.length, 0, 'peer-initiated：rail 零流量（r35 家会话直航）')
+  assert.ok(prompts[0].sessionId !== 'session-x', 'nudge 落线程家会话（r35）')
+  assert.ok(!/ · 回复「/.test(String(prompts[0].content?.[0]?.text ?? '')), 'peer-initiated：置顶零播报（Rev.2.10 第 2 条——无回报壳）')
 })
 
 // ── 同信重复挂卡根治（2026-12-29 真机 finding：待办区同文×4，6 去重 24 条）──
@@ -780,7 +791,7 @@ test('P0-4: 静态 yml/运行时 preset 定义均不含 tool-ask-user；persona 
   assert.match(legacyTpl, /禁止向用户提问/, 'legacy preset 模板 persona 含无人值守禁提问声明')
   assert.ok(!/dsh-tool-ask-user/.test(legacyTpl), 'legacy preset 模板不得引用 dsh-tool-ask-user')
   const idx = rf(join(here, '..', 'lib', 'index.js'), 'utf8')
-  assert.match(idx, /禁止调用提问/, 'nudge 提示词明确禁止调用提问工具')
+  assert.match(idx, /禁止调用提问/, '无人值守禁提问声明在锤（§12.13 起位于 preset 运行时上下文，不再进窗内消息体）')
 })
 
 // ── 静态审查修复（#4 例外旗唯一 resolver / #12 decided 卡补迁移 / #13 脱敏）──

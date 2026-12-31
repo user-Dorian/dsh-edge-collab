@@ -278,6 +278,7 @@ test('PF3d: create 非 promise 返回值原样透传（不叠加 catch 崩溃）
 
 async function makeHealPlugin() {
   const { A2AEdgeCollabPlugin } = await import('../lib/index.js')
+  A2AEdgeCollabPlugin._resetPrimaryClaimsForTests()
   const injected = {}
   const plugin = new A2AEdgeCollabPlugin({ inject: (keys, fn) => { injected[keys.join('|')] = fn } }, { edgeServices: false, selfName: 'A', peer: { name: 'B' } })
   return { plugin, injected }

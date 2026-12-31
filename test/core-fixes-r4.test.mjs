@@ -292,7 +292,7 @@ test('R4-D3: 高风险批准后 nudge prompt 含「已由用户批准」+ approv
     assert.equal(injected.approvalId, approvalId)
     assert.equal(injected.decision, 'approved')
     assert.equal(injected.envelopeId, 'e-risk-r4')
-    assert.equal(injected.sessionId, 'session-th-1')
+    assert.equal(injected.sessionId, 'session-th-1', '注入落线程家会话（r35：唤醒回任务上下文，不再改道 rail）')
     assert.ok(injected.decidedAt, '带决定时间')
   } finally { await plugin.stop() }
 })
