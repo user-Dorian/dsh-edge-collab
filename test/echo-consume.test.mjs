@@ -174,3 +174,44 @@ test('ECHO-HOST-TURN: 直发→reject + session.append(surface append) 入账原
   assert.equal(logLines(home, 'contact_gate_echo_consumed').filter((o) => o.sessionId === WIN_SESSION).length, 1, 'echo_consumed 恰一条')
   plugin.stop?.()
 })
+
+test('PROMPT-ECHO-RESIDUE: durable inbox 残留 rpcId=a2a-echo-* 消息（source 谎报 user）→ 任何 step reject 消费、不误当直发重发', async () => {
+  const home = process.env.USERPROFILE
+  seedContacts(home)
+  const { base, plugin } = makePlugin(home)
+  plugin.startContactWindowGate()
+  const before = outboxFiles(home).length
+  const payload = {
+    messages: [{ role: 'user', id: 'stale-echo-9', content: [{ type: 'text', text: '联测-Q2-190445' }], source: { kind: 'user', rpcId: 'a2a-echo-mybxo0zo' } }],
+    turn: 85, step: 1, signal: new AbortController().signal, agent: { session: { id: WIN_SESSION } },
+  }
+  assert.equal(plugin._isEchoMsg(payload.messages[0]), false, '前置：不在 echo 名册（prompt 降路产物）')
+  const d = await base.ctx.waterfall({ agent: { session: { id: WIN_SESSION } } }, 'agent/pre-step', payload, async () => ({ kind: 'enter', messages: ['MODEL'] }))
+  assert.deepEqual(d, { kind: 'reject' }, 'prompt 回声残留 → reject 零模型回合、零直发')
+  assert.equal(outboxFiles(home).length, before, '零出站（不重发旧原话）')
+  assert.equal(logLines(home, 'contact_gate_echo_consumed').filter((o) => o.sessionId === WIN_SESSION).length, 1, 'echo_consumed 恰一条')
+  plugin.stop?.()
+})
+
+test('ECHO-NO-PROMPT-FALLBACK: append 面不可用 → 不调 sessionController.prompt、不打令牌（不产生 durable inbox 回声残留）', async () => {
+  const home = process.env.USERPROFILE
+  seedContacts(home)
+  const { base, plugin } = makePlugin(home)
+  let promptCalls = 0
+  plugin.sessionController = { list: async () => ({ items: [] }), prompt: async () => { promptCalls += 1; return { accepted: true } }, inspect: async () => ({ events: [] }) }
+  plugin.startContactWindowGate()
+  const before = outboxFiles(home).length
+  const payload = {
+    messages: [{ role: 'user', content: [{ type: 'text', text: '联测-NP-1' }] }],
+    turn: 1, step: 1, signal: new AbortController().signal, agent: { session: { id: WIN_SESSION } },
+  }
+  const d = await base.ctx.waterfall({ agent: { session: { id: WIN_SESSION } } }, 'agent/pre-step', payload, async () => ({ kind: 'enter', messages: [] }))
+  assert.deepEqual(d, { kind: 'reject' }, '直发回合 reject')
+  await new Promise((r) => setTimeout(r, 120))
+  assert.equal(outboxFiles(home).length, before + 1, '直达信封恰一封（信照发）')
+  assert.equal(promptCalls, 0, '零 prompt 降路调用')
+  assert.equal(plugin._consumePluginPrompt(WIN_SESSION), false, '零令牌残留')
+  const warns = logLines(home, 'contact_gate_user_echo').filter((o) => o.sessionId === WIN_SESSION && o.status === 'append_unavailable')
+  assert.equal(warns.length, 1, 'append_unavailable 如实留痕')
+  plugin.stop?.()
+})
