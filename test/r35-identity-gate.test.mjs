@@ -756,7 +756,8 @@ test('P2-ECHO-EMPTY-TURN: 真人发信 → 活 agent echo 原话后返回 enter 
   assert.equal(String(injected[0]?.source?.kind ?? ''), 'user', 'echo source.kind=user（真人气泡）')
   const echoText = Array.isArray(injected[0]?.content) ? injected[0].content.map((b) => b?.text ?? '').join('\n') : String(injected[0]?.content ?? '')
   assert.ok(echoText.includes('联测-C1'), '原话逐字入账')
-  assert.ok(plugin._pluginMsgIds.has(injected[0]?.id), 'echo 消息 id 同样在册（若其触发 pre-step 也不直发）')
+  assert.ok(plugin._echoMsgIds.has(injected[0]?.id), 'echo 消息 id 在 echo 名册（宿主 claim 回合零模型回合消费）')
+  assert.ok(!plugin._pluginMsgIds.has(injected[0]?.id), 'echo id 不入 _pluginMsgIds（避免被 _isPluginMsg 放行进模型）')
   plugin.stop?.()
 })
 
