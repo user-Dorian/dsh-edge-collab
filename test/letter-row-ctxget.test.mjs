@@ -1,10 +1,11 @@
-// letter 行发射面匹配 Next cordis ctx（2026-01-01 真机 letter_row_unsupported 实锤）：
-// 直读 ctx.sessions 抛 "cannot get property \"sessions\" without inject" → 走
-// ctx.get('sessions') 定位服务；append 成功则零 letter_row_unsupported。
+// letter 行发射面（2026-01-01 真机 03:03 实锤）：Next 2.0.32 session v4 日志
+// 校验拒收未知非 ignorable 事件（letter_out/letter_in）→ 恢复会话判 corrupt
+// (failed to observe session)。_emitLetterRow 禁止再 session.append 自定义
+// 事件：即使 ctx.get('sessions') 可得、ctx.sessions 读取会抛，也不得触达 append。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
-import { mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { installHomeIsolation } from './_home-isolation.mjs'
 
@@ -26,11 +27,11 @@ function logLines(home, code) {
   return txt.split('\n').filter((l) => l.includes(`"code":"${code}"`)).map((l) => JSON.parse(l))
 }
 
-test('LETTER-ROW-CTXGET: ctx.sessions 读取抛 without inject → ctx.get("sessions") 命中并 append letter_out，零 unsupported', () => {
+test('LETTER-ROW-NO-APPEND: 即使 sessions 服务可得也不调 session.append 写自定义事件（Next 恢复判 corrupt）；仅结构化日志', () => {
   const home = process.env.USERPROFILE
   mkdirSync(join(home, '.dsh'), { recursive: true })
-  const appended = []
-  const sessionsSvc = { get: (sid) => (sid === 'session-lr-1' ? { session: { append: (type, data) => appended.push({ type, data }) } } : null) }
+  let appendCalls = 0
+  const sessionsSvc = { get: () => ({ session: { append: () => { appendCalls += 1 } } }) }
   const base = {
     on: () => () => {},
     inject: () => {},
@@ -39,25 +40,25 @@ test('LETTER-ROW-CTXGET: ctx.sessions 读取抛 without inject → ctx.get("sess
   }
   const plugin = makePluginWithCtx(base, home)
   plugin._emitLetterRow('session-lr-1', 'letter-out', { envelopeId: 'm-lr-1', subject: '测试主题', status: 'queued' })
-  assert.equal(appended.length, 1, 'append 恰一次')
-  assert.equal(appended[0].type, 'letter_out', '事件类型 letter_out')
-  assert.equal(appended[0].data.envelopeId, 'm-lr-1', 'envelopeId 透传')
-  assert.equal(logLines(home, 'letter_row_unsupported').length, 0, '排他：零 letter_row_unsupported')
+  assert.equal(appendCalls, 0, '零 session.append（不写未知事件类型）')
+  const logs = logLines(home, 'letter_row_log_only').filter((o) => o.sessionId === 'session-lr-1')
+  assert.equal(logs.length, 1, 'letter-out 结构化日志恰一条')
+  assert.ok(logs.some((o) => o.envelopeId === 'm-lr-1' && o.kind === 'letter-out'), '字段透传')
   plugin.stop?.()
 })
 
-test('LETTER-ROW-LEGACY: 无 ctx.get 的旧宿主 → 退回 ctx.sessions 直读仍可用', () => {
+test('LETTER-ROW-NO-THROW: 旧宿主 ctx.sessions 直读形态同样只记日志、不抛', () => {
   const home = process.env.USERPROFILE
   mkdirSync(join(home, '.dsh'), { recursive: true })
-  const appended = []
+  let appendCalls = 0
   const base = {
     on: () => () => {},
     inject: () => {},
-    sessions: { get: (sid) => (sid === 'session-lr-2' ? { session: { append: (type, data) => appended.push({ type, data }) } } : null) },
+    sessions: { get: () => ({ session: { append: () => { appendCalls += 1 } } }) },
   }
   const plugin = makePluginWithCtx(base, home)
-  plugin._emitLetterRow('session-lr-2', 'letter-in', { envelopeId: 'm-lr-2', body: '正文' })
-  assert.equal(appended.length, 1, 'append 恰一次')
-  assert.equal(appended[0].type, 'letter_in', '事件类型 letter_in')
+  assert.doesNotThrow(() => plugin._emitLetterRow('session-lr-2', 'letter-in', { envelopeId: 'm-lr-2', body: '正文' }))
+  assert.equal(appendCalls, 0, '零 append')
+  assert.ok(logLines(home, 'letter_row_log_only').some((o) => o.envelopeId === 'm-lr-2' && o.kind === 'letter-in'), '结构化日志在场')
   plugin.stop?.()
 })

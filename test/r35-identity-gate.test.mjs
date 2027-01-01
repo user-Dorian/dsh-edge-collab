@@ -335,14 +335,13 @@ test('G4①: 真机回放（04:39:12 探针逐字形态 step:1）→ reject + �
   assert.equal(env.toDeviceId, WIN_PEER, '收件=真机对端设备 id dev-001359c8e6b1477a9eb6efc5')
   assert.ok(String(env.body ?? '').includes(WIN_TEXT), 'body 逐字含「闸实测-你好」')
   assert.ok(/^t-cw-|^f48db710/.test(String(env.threadId ?? '')), 'threadId=解析线程 key 或新建 t-cw-*')
-  // 窗内行（真机判据：letter_out status:queued + 入队提示行）
-  const outRows = appended.filter((a) => a.type === 'letter_out')
-  assert.equal(outRows.length, 1, 'letter_out 行恰一条（类型名=letter_out，客户端 LETTER_TYPE_OUT 可归并）')
-  assert.equal(outRows[0].data.status, 'queued', 'letter_out 行 status=queued')
-  const hintRows = appended.filter((a) => a.type === 'letter_in' && a.data.from === '系统提示')
-  assert.equal(hintRows.length, 1, '入队提示行恰一条')
-  assert.equal(hintRows[0].data.subject, '已入队，等待对方上线', '提示文案逐字')
-  assert.ok(!appended.some((a) => String(a.type).startsWith('a2a/')), '排他：零 a2a/ 前缀类型名（旧名两不匹配=永不渲染）')
+  // 2026-01-01 改道（Next v4 会话日志校验：未知非 ignorable 事件恢复判 corrupt）：
+  // 服务端不再 session.append 自定义 letter 行（appended 恒空）；行数据走结构化日志。
+  assert.equal(appended.length, 0, '零 session.append 自定义事件（Next v4 拒收 letter_out/letter_in）')
+  const outLogs = gateLogLines(home, 'letter_out').filter((l) => l.includes('"status":"queued"'))
+  assert.ok(outLogs.length >= 1, 'letter_out 结构化日志 status=queued 在场')
+  const hintLogs = gateLogLines(home, 'letter_row_log_only').filter((l) => l.includes('已入队，等待对方上线'))
+  assert.ok(hintLogs.length >= 1, '入队提示行日志在场（letter_row_log_only subject 逐字）')
   // 同一 fixture 以 step:0（另一种编号约定）也必须拦
   const filesBefore = outboxFiles(home).length
   plugin._pluginPromptAt?.clear() // echo 令牌已被回注回合消费（真机时序）；桩直调前同步
