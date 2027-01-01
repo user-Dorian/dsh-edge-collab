@@ -155,7 +155,7 @@ test('r38 R1[fold]: 来信触发的本机回合=原生样式「本机处理」�
   const a = mkTurn(1, { text: Q14 })
   const b = mkTurn(2, { text: '对端问了一个问题，我回答：7×8=56，并建议下一步核对基准数据。', dur: '3秒' })
   const c = mkTurn(3, { text: '我已整理结果并调用工具回复对端：三条要点如下。', tool: true, toolCalls: 2, dur: '4秒' })
-  const d = mkTurn(4, { text: Q14, letter: false })
+  const d = mkTurn(4, { text: '', letter: false })
   ui.applyContactReceiptFold(main)
   // 1) 纯收执回合：折叠栏在原生 turn-process 栏位（本回合最上方），原生按钮隐藏；回复原文一律隐藏（不可展开）
   const barA = a.procNode.children.find((x) => x.className === 'a2a-local-bar')
@@ -215,6 +215,16 @@ test('r38 R1[fold]: 来信触发的本机回合=原生样式「本机处理」�
   ui.applyContactReceiptFold(main)
   assert.equal(e.procNode.children.filter((x) => x.className === 'a2a-local-bar').length, 0, '原生按钮不可展开 → 不挂折叠栏（无 ⌄ 假入口）')
   assert.equal(e.nodeDiv.getAttribute('data-a2a-receipt-fold'), '1', '纯收执回复原文仍打折叠标记（CSS 一律隐藏）')
+  // 4b2) 无 turn-trigger 的历史纯收执回合（DOM 仅剩回复）+ 原生按钮可展开 → 同样隐藏原文并挂本机处理栏
+  const f = mkTurn(6, { text: Q14, letter: false })
+  ui.applyContactReceiptFold(main)
+  const barF = f.procNode.children.find((x) => x.className === 'a2a-local-bar')
+  assert.ok(barF, '无来信卡的历史纯收执回合同样挂本机处理栏')
+  assert.equal(f.nodeDiv.getAttribute('data-a2a-receipt-fold'), '1', '历史纯收执回复原文隐藏（不再展示转述腔）')
+  assert.equal(f.proc.getAttribute('data-a2a-local-side'), 'own', '历史纯收执本机处理栏同属我方侧组')
+  barF.click()
+  assert.equal(f.nativeBtn.nativeClicks, 1, '历史纯收执点击 → 原生 turn-process 展开')
+  barF.click()
   // 4c) 原生处理轨迹成员（data-turn-process-member）随本机处理块同标我方侧
   const mem = mkEl('div'); mem.setAttribute('data-chat-node-key', 'm1'); mem.setAttribute('data-chat-flow-kind', 'assistant-step')
   mem.setAttribute('data-chat-turn', '1'); mem.setAttribute('data-chat-group-part', 'reasoning'); mem.setAttribute('data-turn-process-member', 'true')
