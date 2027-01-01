@@ -46,10 +46,11 @@ test('r35 QV[units]: 发起=线程任务（过滤对端发起），接收=来信
   assert.equal(reqs.length, snap.inbound.length, '接收计数=queueSnapshot.inbound 行数（同源同数）')
   assert.equal(ui.inboundRequestRows(null).length, 0, '无快照 → 接收 0（不抛错）')
   // 数字与列表一致（体验断言②）：tab 计数与列表行同一数组派生（同源同值）
-  assert.ok(SRC.includes('const taskRows = outboundTaskRows(olRaw?.items ?? olRaw?.rows ?? []);'), '发起行数组=tab 计数真源（同源）')
+  // 0.2.15：发起视图只取未结束行（queueVisibleRows 过滤；终态行进审批·审计历史），计数同源
+  assert.ok(SRC.includes('const taskRows = queueVisibleRows(outboundTaskRows(olRaw?.items ?? olRaw?.rows ?? []));'), '发起行数组=tab 计数真源（同源，仅未结束）')
   assert.ok(SRC.includes("const qRows = (qs?.inbound ?? []);"), '接收行数组=tab 计数真源（同源）')
   assert.ok(SRC.includes("dir === 'out' ? (olRaw ? String(taskRows.length) : '…') : (qs ? String(qRows.length) : '…')"), 'tab 计数=各视图行数；未加载显「…」不显 0')
-  assert.ok(SRC.includes("'发起按任务（线程）计数 · 含近 7 天已结束'"), '视图标题处写明口径（含近 7 天已结束）')
+  assert.ok(SRC.includes("'仅显示进行中的任务 · 已回报/已结束在联系窗「审批·审计」历史'"), '视图标题处写明口径（仅进行中；终态进审计历史）')
 })
 
 // ── ②③ 空态文案（不谎报；载入中≠0）────────────────────────────────────────
@@ -59,7 +60,7 @@ test('r35 QV[empty]: 发起空=「没有进行中的任务」接收空=「没有
   assert.ok(SRC.includes("没有待处理的请求。"), '接收视图空态文案在锤')
   assert.ok(SRC.includes("'data-a2a-in-empty': ''"), '接收空态带断言锚')
   assert.ok(!SRC.includes("'队列为空。'"), '旧混数空态「队列为空。」零残留')
-  assert.ok(SRC.includes('暂无任务，也无待处理的请求。'), '联系人卡双零=按两视图如实分句')
+  assert.ok(SRC.includes('暂无进行中的任务，也无待处理的请求。'), '联系人卡双零=按两视图如实分句（0.2.15：仅进行中）')
   assert.ok(SRC.includes('olRaw && taskRows.length === 0'), '发起空态=数据在场且 0（载入中不误报空）')
   assert.ok(SRC.includes('qs && qRows.length === 0'), '接收空态=数据在场且 0')
 })
