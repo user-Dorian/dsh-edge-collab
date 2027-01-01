@@ -299,11 +299,13 @@ test('r38 R4[ghost]: 终态标注信封投影——已标注线程判终态（�
 })
 
 // ── 5. 直发状态 chip 同行 + Q15 无头回信归属 ───────────────────────────────
-test('r38 R5[inline-chip]: 直发状态 chip 与时间同一行（挂宿主用户行 actions 容器），旧独立行 wrapper 自愈摘除', () => {
-  assert.ok(CLIENT_SRC.includes("const actionsEl = el.querySelector?.('[class*=\"_actions\"]') ?? null;"), '挂进宿主用户行 actions 容器（时间/复制钮同行）')
-  assert.ok(CLIENT_SRC.includes('else if (chip.parentElement !== actionsEl) actionsEl.appendChild(chip);'), '旧 wrapper 里的 chip 提起归位至同行')
+test('r38 R5[inline-chip]: 去信送达态=与时间同样式纯文字、位于时间左侧（无胶囊框/前缀），旧独立行 wrapper 自愈摘除', () => {
+  assert.ok(CLIENT_SRC.includes('const actionsEl = el.querySelector?.(\'[class*="_actions"]\') ?? null;'), '挂进宿主用户行 actions 容器（时间/复制钮同行）')
+  assert.ok(CLIENT_SRC.includes('actionsEl.insertBefore(chip, actionsEl.firstChild ?? null)'), '状态文字插在时间左侧（firstChild）')
   assert.ok(CLIENT_SRC.includes('oldWrap.remove?.();'), '旧版独立行 wrapper 自愈摘除（不占纵向高度）')
-  assert.ok(CLIENT_SRC.includes('.a2a-direct-chip{display:inline-block;margin-left:6px;vertical-align:middle;'), 'chip 样式=inline 同行 + 左间距')
+  assert.ok(CLIENT_SRC.includes('.a2a-direct-chip{display:inline;margin:0;padding:0;font-size:13px;line-height:24px;font-weight:400;color:var(--dsw-alias-label-tertiary, rgba(129,133,140,.92));background:none;border:none;border-radius:0;white-space:nowrap}'), '状态文字=与宿主时间同样式纯文字（13px/24px/同色、无背景边框圆角）')
+  assert.ok(CLIENT_SRC.includes('const label = letterOutLabel(hit);'), '文案去掉「直达对端 · 」前缀（直接文字：已送达/已入队）')
+  assert.ok(!CLIENT_SRC.includes("'直达对端 · ' +"), '不再拼「直达对端 · 」胶囊文案')
   assert.ok(!CLIENT_SRC.includes('letterOutState'), '「对方处理中…」等待态已按用户反馈撤销（不保留）')
 })
 
