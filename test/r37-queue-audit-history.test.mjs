@@ -27,16 +27,16 @@ const ITEMS = [
   { threadKey: 'direct-fail-1', source: 'contact-window', status: 'failed', state: 'failed', directFailed: true, lastReason: 'recipient_refused', subject: '直达失败信', peerName: '对外智能体-B', peerDeviceId: 'dev-b', lastAt: '2026-12-30T08:00:00Z', lastEvent: '发 · 送达失败 · 已暂停' },
 ]
 
-test('r37 AH[queue]: 任务队列只留未结束行（进行中/挂起中 + 直达失败待看行）；终态行全部移出', () => {
+test('r37 AH[queue]: 任务队列只留未结束行（进行中/挂起中）；终态行（含直达失败）全部移出', () => {
   const { ui } = loadIsolated('bJOniG')
   const all = ui.outboundTaskRows(ITEMS.filter((it) => it.source !== 'peer' && !it.directFailed))
   assert.equal(all.length, 5, 'outboundTaskRows 仍返回全状态（供审计历史复用；旧契约不破坏）')
   const visible = ui.queueVisibleRows(all)
   assert.deepEqual(visible.map((r) => r.threadKey), ['t-run', 't-q'], '队列仅剩进行中/挂起中（终态 done/expired 被滤出）')
   const withFail = ui.queueVisibleRows(ui.outboundTaskRows(ITEMS))
-  assert.ok(withFail.some((r) => r.directFailed === true && r.threadKey === 'direct-fail-1'), '直达失败行保留在队列（用户必须看到没发成）')
+  assert.ok(!withFail.some((r) => r.directFailed === true), '直达失败行不进队列（0.2.16：已结束无回报交付→归审计历史）')
   assert.ok(!withFail.some((r) => r.threadKey === 't-done-rep' || r.threadKey === 't-exp' || r.threadKey === 't-done-norep'), '已回报/已结束行不进队列')
-  assert.equal(withFail.length, 3, '队列可见行=2 进行中 + 1 直达失败')
+  assert.equal(withFail.length, 2, '队列可见行=仅 2 条进行中')
   assert.equal(ui.queueVisibleRows([]).length, 0, '空列表不抛错')
   assert.equal(ui.queueVisibleRows(null).length, 0, 'null 不抛错')
 })
@@ -75,9 +75,11 @@ test('r37 AH[verdict]: 已回报 vs 已结束判定（reported 标记 / 收口�
   // 未知收口码不吞：原码透出 + 兜底人话
   const unk = ui.auditTerminalVerdict(row({ source: 'self', status: 'done', state: 'done', closedReasonCode: 'some_future_code', reported: false }))
   assert.equal(unk.kind, 'ended'); assert.equal(unk.reasonCode, 'some_future_code'); assert.equal(unk.reasonLabel, '无结果回报')
-  // 直达失败行：已结束 + 原码
+  // 直达失败行：已结束 + 原码 + 送达失败前缀（0.2.16）
   const df = ui.auditTerminalVerdict(row({ source: 'contact-window', status: 'failed', state: 'failed', directFailed: true, lastReason: 'recipient_refused' }))
-  assert.equal(df.kind, 'ended'); assert.equal(df.reasonCode, 'recipient_refused')
+  assert.equal(df.kind, 'ended'); assert.equal(df.reasonCode, 'recipient_refused'); assert.equal(df.reasonLabel, '送达失败 · 已暂停', '未知失败码统一人话「已暂停」+送达失败前缀')
+  const df2 = ui.auditTerminalVerdict(row({ source: 'contact-window', status: 'failed', state: 'failed', directFailed: true, lastReason: 'force_none' }))
+  assert.equal(df2.reasonLabel, '送达失败 · 无需回复')
 })
 
 test('r37 AH[history]: 审计历史=该联系人全部终态线程（发起/接收双向、已回报/已结束、按时间倒序）；进行中不进历史', () => {
