@@ -3,7 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import zlib from 'node:zlib'
 import { installHomeIsolation } from './_home-isolation.mjs'
@@ -13,6 +13,7 @@ installHomeIsolation()
 
 const { createCapability } = await import('../lib/capability.mjs')
 const { A2AEdgeCollabPlugin } = await import('../lib/index.js')
+const PKG_VER = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version
 
 function frame(lines) { return zlib.zstdCompressSync(Buffer.from(lines.join('\n') + '\n', 'utf8')) }
 
@@ -47,7 +48,7 @@ test('DIAG-SNAPSHOT: 启动自愈结果进 bootRepair；白名单/ warn-error �
     edgeServices: false, selfName: 'A', workspaceRoot: join(home, 'ws'), approvalGate: 'off', logLevel: 'debug',
   })
   const snap0 = plugin._edgeDiagnosticsSnapshot()
-  assert.equal(snap0.pluginVer, '0.2.12')
+  assert.equal(snap0.pluginVer, PKG_VER)
   assert.equal(snap0.role, 'primary')
   assert.equal(snap0.bootRepair.affected, 1, 'bootRepair.affected=1')
   assert.equal(snap0.bootRepair.removed, 1, 'bootRepair.removed=1')
