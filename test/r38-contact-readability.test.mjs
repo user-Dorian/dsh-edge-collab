@@ -29,6 +29,7 @@ function mkEl(tag) {
     hasAttribute(n) { return n in this.attrs },
     removeAttribute(n) { delete this.attrs[n] },
     appendChild(c) { c.parentElement = this; this.children.push(c); return c },
+    insertBefore(c, ref) { const i = this.children.indexOf(ref); c.parentElement = this; if (i < 0) this.children.push(c); else this.children.splice(i, 0, c); return c },
     removeChild(c) { const i = this.children.indexOf(c); if (i >= 0) this.children.splice(i, 1); c.parentElement = null },
     remove() { if (this.parentElement) this.parentElement.removeChild(this) },
     addEventListener(t, fn) { (this.listeners[t] = this.listeners[t] ?? []).push(fn) },
@@ -111,28 +112,28 @@ test('r38 R1[predicate]: 纯收执/不回信声明判据保守——回执腔命
   assert.equal(isReceiptAckText(null), false, 'null 不命中')
 })
 
-test('r38 R1[fold]: 来信回合纯收执文本折叠成弱化行（原文保留可展开/收起）；真实回复/有工具调用/无来信逐字行不折', () => {
+test('r38 R1[fold]: 来信回合纯收执文本折叠为原生样式本机折叠栏（在原文上方/可展开收起/隐藏原「已完成」栏）；真实回复/有工具调用/无来信逐字行不折', () => {
   const ui = loadClient(null)
   const main = mkEl('div')
-  const mkTurn = (turn, { text, letter = true, tool = false, existingFold = false } = {}) => {
+  const mkTurn = (turn, { text, letter = true, tool = false } = {}) => {
     const wrap = mkEl('div')
     const trigger = mkEl('div'); trigger.setAttribute('data-chat-node-key', 't' + turn); trigger.setAttribute('data-chat-flow-kind', 'turn-trigger'); trigger.setAttribute('data-chat-turn', String(turn))
     const trigNode = mkEl('div'); trigNode.setAttribute('data-slot', 'conversation.chat.node')
     if (letter) { const lr = mkEl('div'); lr.setAttribute('data-a2a-letter-in', '1'); trigNode.appendChild(lr) }
     trigger.appendChild(trigNode); wrap.appendChild(trigger)
+    const proc = mkEl('div'); proc.setAttribute('data-chat-node-key', 'p' + turn); proc.setAttribute('data-chat-flow-kind', 'turn-process'); proc.setAttribute('data-chat-turn', String(turn))
+    wrap.appendChild(proc)
     if (tool) {
       const tc = mkEl('div'); tc.setAttribute('data-chat-node-key', 'tc' + turn); tc.setAttribute('data-chat-flow-kind', 'tool-call'); tc.setAttribute('data-chat-turn', String(turn))
       wrap.appendChild(tc)
     }
     const step = mkEl('div'); step.setAttribute('data-chat-node-key', 'a' + turn); step.setAttribute('data-chat-flow-kind', 'assistant-step'); step.setAttribute('data-chat-turn', String(turn))
     const nodeDiv = mkEl('div'); nodeDiv.setAttribute('data-slot', 'conversation.chat.node')
-    if (existingFold) { nodeDiv.setAttribute('data-a2a-receipt-fold', '1'); nodeDiv.setAttribute('data-a2a-receipt-open', '0') }
     const content = mkEl('div'); content.className = 'x_markdown'; content.textContent = text
     nodeDiv.appendChild(content)
-    if (existingFold) { const old = mkEl('button'); old.className = 'a2a-receipt-chip'; old.textContent = 'x'; nodeDiv.appendChild(old) }
     step.appendChild(nodeDiv); wrap.appendChild(step)
     main.appendChild(wrap)
-    return { nodeDiv, content }
+    return { nodeDiv, content, proc }
   }
   const Q14 = '「对外智能体-B」已回复「联测-Q14-053518」：「在，联测-Q14-053518 已收到，确认收到。」这封回复属于收妥回执，已经由直达信道送达对方；我不需要再代发，也不需要回信，本轮没有回信。'
   const a = mkTurn(1, { text: Q14 })
@@ -140,48 +141,58 @@ test('r38 R1[fold]: 来信回合纯收执文本折叠成弱化行（原文保留
   const c = mkTurn(3, { text: Q14, tool: true })
   const d = mkTurn(4, { text: Q14, letter: false })
   ui.applyContactReceiptFold(main)
-  // 1) 纯收执回合 → 折叠标记 + 弱化 chip；原消息节点仍在（未删除）
+  // 1) 纯收执回合 → 折叠标记 + 原生样式折叠栏（位于原文上方，明确归属本机处理）；原消息节点仍在（未删除）
   assert.equal(a.nodeDiv.getAttribute('data-a2a-receipt-fold'), '1', '纯收执回合打折叠标记')
   assert.equal(a.nodeDiv.getAttribute('data-a2a-receipt-open'), '0', '默认折叠')
   const chipA = a.nodeDiv.children.find((x) => x.className === 'a2a-receipt-chip')
-  assert.ok(chipA, '弱化行 chip 已挂')
-  assert.equal(chipA.textContent, ui.RECEIPT_CHIP_LABEL, 'chip 文案=已收对端回执 · 无需回复')
-  assert.equal(chipA.tag, 'button', 'chip=真实 button')
+  assert.ok(chipA, '本机处理折叠栏已挂')
+  assert.equal(chipA.tag, 'button', '折叠栏=真实 button')
+  assert.equal(chipA.textContent, ui.RECEIPT_CHIP_LABEL + ' ⌄', '折叠栏文案=本机处理 · 已收对端回执 · 无需回复 + 角标（明确归属本机）')
+  assert.ok(ui.RECEIPT_CHIP_LABEL.includes('本机处理'), '归属词「本机处理」在文案中')
+  assert.equal(a.nodeDiv.children[0], chipA, '折叠栏在对应内容上方（首子节点）')
   assert.ok(a.content.parentElement === a.nodeDiv, '原文节点保留在 DOM（禁止删除原消息）')
   assert.equal(a.content.textContent, Q14, '原文逐字未改')
+  assert.equal(a.proc.getAttribute('data-a2a-receipt-proc'), '1', '宿主原生「已完成，用时 N 秒」栏隐藏（只保留一个折叠栏）')
   // 点击展开/收起
   chipA.click()
   assert.equal(a.nodeDiv.getAttribute('data-a2a-receipt-open'), '1', '点击 → 展开原文')
   assert.equal(chipA.getAttribute('aria-expanded'), 'true')
+  assert.equal(chipA.textContent, ui.RECEIPT_CHIP_LABEL + ' ⌃', '展开态角标翻转')
   chipA.click()
   assert.equal(a.nodeDiv.getAttribute('data-a2a-receipt-open'), '0', '再点 → 收起')
   assert.equal(chipA.getAttribute('aria-expanded'), 'false')
-  // 2) 真实回复原样保留
+  assert.equal(chipA.textContent, ui.RECEIPT_CHIP_LABEL + ' ⌄', '收起态角标复位')
+  // 2) 真实回复原样保留（不折、原生「已完成」栏保留）
   assert.equal(b.nodeDiv.getAttribute('data-a2a-receipt-fold'), null, '真实内容模型回复不折')
   assert.equal(b.nodeDiv.children.length, 1, '真实回复零追加节点')
+  assert.equal(b.proc.getAttribute('data-a2a-receipt-proc'), null, '真实回复回合原生栏不隐藏')
   // 3) 有工具调用不折
   assert.equal(c.nodeDiv.getAttribute('data-a2a-receipt-fold'), null, '回合内含工具调用 → 不折')
+  assert.equal(c.proc.getAttribute('data-a2a-receipt-proc'), null, '有工具调用回合原生栏保留')
   // 4) 无来信逐字行不折
   assert.equal(d.nodeDiv.getAttribute('data-a2a-receipt-fold'), null, '无来信逐字行的回合不折')
   // 5) 幂等：再跑一遍不重复挂 chip
   ui.applyContactReceiptFold(main)
-  assert.equal(a.nodeDiv.children.filter((x) => x.className === 'a2a-receipt-chip').length, 1, '重复清扫幂等（单 chip）')
-  // 6) 条件不再满足（文本改真实内容）→ 自愈摘除标记与 chip
+  assert.equal(a.nodeDiv.children.filter((x) => x.className === 'a2a-receipt-chip').length, 1, '重复清扫幂等（单折叠栏）')
+  assert.equal(a.nodeDiv.children[0].className, 'a2a-receipt-chip', '重复清扫后折叠栏仍在最上方')
+  // 6) 条件不再满足（文本改真实内容）→ 自愈摘除标记与折叠栏 + 恢复原生「已完成」栏
   a.content.textContent = '新的真实回复：已把结果整理成三条。'
   ui.applyContactReceiptFold(main)
   assert.equal(a.nodeDiv.getAttribute('data-a2a-receipt-fold'), null, '不再符合判据 → 折叠标记摘除')
-  assert.equal(a.nodeDiv.children.filter((x) => x.className === 'a2a-receipt-chip').length, 0, '旧 chip 同步摘除')
+  assert.equal(a.nodeDiv.children.filter((x) => x.className === 'a2a-receipt-chip').length, 0, '旧折叠栏同步摘除')
+  assert.equal(a.proc.getAttribute('data-a2a-receipt-proc'), null, '原生「已完成」栏恢复显示')
   assert.ok(a.content.parentElement === a.nodeDiv, '原文仍在 DOM')
 })
 
-test('r38 R1[wire]: 联系窗清扫接入收执折叠 + 旧拍一律折 assistant 的 worklog 毒标退场 + CSS 锚', () => {
+test('r38 R1[wire]: 联系窗清扫接入收执折叠 + 旧拍一律折 assistant 的 worklog 毒标退场 + CSS 锚（原生样式折叠栏/隐藏原生栏）', () => {
   assert.ok(CLIENT_SRC.includes('applyContactReceiptFold(mainEl);'), 'applyContactPolish 接入收执折叠')
-  assert.ok(CLIENT_SRC.includes('[data-a2a-receipt-fold="1"][data-a2a-receipt-open="0"] > :not(.a2a-receipt-chip){display:none!important}'), '折叠态 CSS 隐藏原正文（留 chip）')
-  assert.ok(CLIENT_SRC.includes('.a2a-receipt-chip{'), '弱化 chip 样式在锤')
-  assert.ok(CLIENT_SRC.includes("[data-chat-flow-kind=\"tool-call\"]") === false, '不按全局选择器误伤（仅回合内扫描）')
+  assert.ok(CLIENT_SRC.includes('[data-a2a-receipt-proc="1"]{display:none!important}'), '纯收执回合隐藏宿主原生「已完成」栏（只留一个折叠栏）')
+  assert.ok(CLIENT_SRC.includes('[data-a2a-receipt-fold="1"][data-a2a-receipt-open="0"] > :not(.a2a-receipt-chip){display:none!important}'), '折叠态 CSS 隐藏原正文（留折叠栏）')
+  assert.ok(CLIENT_SRC.includes('.a2a-receipt-chip{display:inline-flex;align-items:center;gap:4px;margin:0 0 6px;padding:0;'), '本机处理折叠栏=原生样式（无边框无底色纯文字+角标、弱化）')
+  assert.ok(CLIENT_SRC.includes('nodeDiv.insertBefore(chip, first)'), '折叠栏插在原文上方（对齐宿主原生栏位）')
   // 旧拍 applyPinboard 把全部 assistant 行标 worklog 折进「处理轨迹」——0.2.21 已删该标记段
   const pinStart = CLIENT_SRC.indexOf('function applyPinboard(')
-  const pinEnd = CLIENT_SRC.indexOf('function applyContactLetterRows(', pinStart) // 跨 applyPinboard 后的 r36 段
+  const pinEnd = CLIENT_SRC.indexOf('function applyContactLetterRows(', pinStart)
   const pinBlock = CLIENT_SRC.slice(pinStart, pinEnd)
   assert.ok(!pinBlock.includes("body2.setAttribute('data-a2a-worklog', '1')"), 'applyPinboard 不再新产 assistant worklog 标记（模型回答原生显示）')
   assert.ok(CLIENT_SRC.includes("if (role === 'rail' || role === 'contact') return"), 'cleanTimelineNode worklog 短路仍在（r35-D 不回退）')
@@ -255,4 +266,36 @@ test('r38 R4[ghost]: 终态标注信封投影——已标注线程判终态（�
   // queueSnapshot 接线锚：terminalAnnotationStates 兜底 threadStateOf
   assert.ok(SERVER_SRC.includes('const annStates = (() => { try { return terminalAnnotationStates(P) } catch { return new Map() } })()'), 'queueSnapshot 接入终态标注投影')
   assert.ok(SERVER_SRC.includes("const st = annStates.get(k)"), 'threadStateOf 读标注投影判终态')
+})
+
+// ── 5. 直发状态 chip 同行 + Q15 无头回信归属 ───────────────────────────────
+test('r38 R5[inline-chip]: 直发状态 chip 与时间同一行（挂宿主用户行 actions 容器），旧独立行 wrapper 自愈摘除', () => {
+  assert.ok(CLIENT_SRC.includes("const actionsEl = el.querySelector?.('[class*=\"_actions\"]') ?? null;"), '挂进宿主用户行 actions 容器（时间/复制钮同行）')
+  assert.ok(CLIENT_SRC.includes('else if (chip.parentElement !== actionsEl) actionsEl.appendChild(chip);'), '旧 wrapper 里的 chip 提起归位至同行')
+  assert.ok(CLIENT_SRC.includes('oldWrap.remove?.();'), '旧版独立行 wrapper 自愈摘除（不占纵向高度）')
+  assert.ok(CLIENT_SRC.includes('.a2a-direct-chip{display:inline-block;margin-left:6px;vertical-align:middle;'), 'chip 样式=inline 同行 + 左间距')
+  assert.ok(!CLIENT_SRC.includes('letterOutState'), '「对方处理中…」等待态已按用户反馈撤销（不保留）')
+})
+
+test('r38 R5[attribution]: 回信原请求不在本窗时加归属注记（Q15 案例）；本窗直发的一来一往不加注', () => {
+  const ui = loadClient(null)
+  const { letterInOriginNote } = ui
+  const OUTS = [
+    { id: 'm-q13', subject: '联测-Q13-053451', body: '请简单回一句确认收到', dir: 'out' },
+    { id: 'm-q14', subject: '联测-Q14-053518：在吗？请简单回一句确认收到。', body: '联测-Q14-053518：在吗？请简单回一句确认收到。', dir: 'out' },
+    { id: 'm-q15', subject: '联测-Q15-054816', body: '请简单回一句确认收到', dir: 'out' },
+  ]
+  const visible = new Set(['联测-Q14-053518：在吗？请简单回一句确认收到。'])
+  const n15 = letterInOriginNote({ subject: '回复：联测-Q15-054816', body: '已收到联测-Q15-054816，确认收到。' }, OUTS, visible)
+  assert.ok(n15 && n15.includes('联测-Q15-054816'), 'Q15 回信（rail 发起）→ 注记点明原请求主题')
+  assert.ok(n15.includes('「对外智能体」会话') && n15.includes('不在本窗'), '注记点明来源会话=对外智能体（rail），不出现无头回信')
+  const n13 = letterInOriginNote({ subject: '回复：联测-Q13-053451', body: '已收到联测-Q13-053451，确认收到。' }, OUTS, visible)
+  assert.ok(n13 && n13.includes('联测-Q13-053451'), 'Q13 回信（rail 发起，虽同线程后标 contact-direct）→ 原请求气泡不在本窗 → 同样加注')
+  assert.equal(letterInOriginNote({ subject: '回复：联测-Q14-053518', body: '在，联测-Q14-053518 已收到，确认收到。' }, OUTS, visible), null, 'Q14 回信原请求=本窗直发气泡 → 完整一来一往，不加注')
+  assert.equal(letterInOriginNote({ subject: '初次问候', body: '你好' }, OUTS, visible), null, '对端主动来信无原请求 → 不加注（不误标）')
+  assert.equal(letterInOriginNote({ subject: '', body: 'x' }, OUTS, visible), null, '无主题不误判')
+  // 接线：信件行渲染注记 + 可见去信气泡收集
+  assert.ok(CLIENT_SRC.includes("b.originNote = letterInOriginNote(b, LETTER_ENH.out, visibleOutBodies) ?? '';"), 'applyContactLetterRows 计算归属注记')
+  assert.ok(CLIENT_SRC.includes("org.setAttribute('data-a2a-letter-origin-note', '1');"), '来信行渲染归属注记行')
+  assert.ok(CLIENT_SRC.includes("const visibleOutBodies = new Set([...(mainEl.querySelectorAll?.('[data-chat-flow-kind=\"user\"] [class*=\"bubble\"]') ?? [])]"), '拉取本窗可见去信原话集合')
 })
