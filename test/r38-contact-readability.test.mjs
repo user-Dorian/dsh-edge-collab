@@ -454,5 +454,6 @@ test('r41 UI[out-proj]: 工具发出的信投影成我方蓝色去信气泡（�
   assert.ok(CLIENT_SRC.includes('applyOutLetterProjection(mainEl, sid);'), 'applyContactPolish 接入去信投影')
   assert.ok(CLIENT_SRC.includes("row.setAttribute(OUT_PROJ_ATTR, String(item.id));"), '投影节点幂等锚在锤')
   assert.ok(CLIENT_SRC.includes("if (natives.has(body)) continue; // 直发原生气泡已呈现 → 去重"), '直发去重锚在锤')
-  assert.ok(CLIENT_SRC.includes("if (/a2a_send|已发送「/.test(tc))"), 'a2a_send 工具回合定位锚在锤')
+  assert.ok(CLIENT_SRC.includes("const hitId = shortId.length >= 6 && tt.includes(shortId);"), '信封短 id 精确回查回合锚在锤')
+  assert.ok(CLIENT_SRC.includes("if (!host) continue; // 对不上本窗回合 → 不投影（不堆末回合）"), '对不上回合不投影锚在锤')
 })
