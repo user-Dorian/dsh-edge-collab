@@ -53,3 +53,29 @@ test('LOOKUP-SESSION-SCOPE: 他会话元数据不参与本会话归并', () => {
   assert.equal(plugin._lookupTurnTask('s-mine', null)?.threadId, 't-2', '只看本会话候选')
   plugin.stop?.()
 })
+
+test('WAKE-MSG-ID: 多线程 meta 并发时按 wakeMsgId 精确命中本回合来源（resolveTurnInfo）', async () => {
+  const home = process.env.USERPROFILE
+  const plugin = makePlugin(home)
+  const now = Date.now()
+  plugin._turnTaskByRequest.set('r-a', { threadId: 't-a', sessionId: 's-agg', requestId: 'r-a', at: now - 3000, kind: 'nudge', wakeMsgId: 'wake-a' })
+  plugin._turnTaskByRequest.set('r-b', { threadId: 't-b', sessionId: 's-agg', requestId: 'r-b', at: now - 1000, kind: 'nudge', wakeMsgId: 'wake-b' })
+  assert.equal(plugin._lookupTurnTask('s-agg', null), null, '前置：多线程并发单候选不成立')
+  plugin.sessionController = {
+    inspect: async () => ({ events: [
+      { type: 'turn/start', data: { turn: 7 }, time: now },
+      { type: 'user/message', data: { id: 'wake-a', role: 'user', content: [{ type: 'text', text: '【来自 X】' }], source: { kind: 'agent-message' } } },
+    ] }),
+  }
+  const info = await plugin.resolveTurnInfo('s-agg')
+  assert.equal(info?.rpcId, 'r-a', 'wakeMsgId 命中 r-a（不是最新 r-b、不靠 insertion 顺序）')
+  const infoB = await (async () => {
+    plugin.sessionController.inspect = async () => ({ events: [
+      { type: 'turn/start', data: { turn: 8 }, time: now + 1 },
+      { type: 'user/message', data: { id: 'wake-b', role: 'user', content: [{ type: 'text', text: '【来自 Y】' }], source: { kind: 'agent-message' } } },
+    ] })
+    return plugin.resolveTurnInfo('s-agg')
+  })()
+  assert.equal(infoB?.rpcId, 'r-b', 'wakeMsgId 命中 r-b')
+  plugin.stop?.()
+})
