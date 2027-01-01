@@ -275,6 +275,16 @@ test('r38 R1[wire]: 联系窗本机处理块接入 + 原生样式锚 + 旧拍 wo
   assert.ok(CLIENT_SRC.includes('scroll-margin-top:12px'), 'fold chip 滚动定位留白')
 })
 
+test('r38 R6[self-identity]: 我的对外名归全局「我方身份」区（不选联系人也可见可改）；联系人详情只留对端信息', () => {
+  assert.ok(CLIENT_SRC.includes("'data-a2a-self-identity': ''"), '全局我方身份区钩子在')
+  assert.ok(CLIENT_SRC.includes("h('div', { className: 'a2a-card-title' }, '我方身份')"), '自身面板=我方身份卡')
+  assert.ok(!CLIENT_SRC.includes('data-a2a-detail-selfname'), '联系人详情里不再有我的对外名入口')
+  const hits = (CLIENT_SRC.match(/selfIdentity/g) || []).length
+  assert.ok(hits >= 3, 'selfIdentity 定义+无联系人分支+有联系人分支都渲染（全局可达）')
+  assert.ok(CLIENT_SRC.includes("h('span', null, '给 TA 的备注')"), '联系人详情备注语义=我对对端的备注（非我的自身设置）')
+  assert.ok(CLIENT_SRC.includes("'data-a2a-selfname-input'") && CLIENT_SRC.includes("'setSelfDisplayName'"), '改名 RPC 保留')
+})
+
 test('r38 R3[summary]: 右栏联系窗摘要=线程主题 + 最近信件（来信/去信 · 预览 30 字；旧服务端回落 lastDirectBody；缺字段整行不渲染）', () => {
   const ui = loadClient(null)
   const s1 = ui.dockSummaryLines({ subject: '回复：联测-Q14-053518', lastLetterBody: '在，联测-Q14-053518 已收到，确认收到。这是一段超过三十个字的回复正文用来验证截断行为是否正确', lastLetterDir: 'in', lastDirectBody: '请简单回一句确认收到' }, {})
