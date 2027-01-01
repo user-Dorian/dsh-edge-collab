@@ -1,0 +1,55 @@
+// turn→thread 归属查询（2026-01-01 真机 aggregate nudge wake 实锤）：同一线程的
+// nudge/报告元数据（或 30 分钟窗内多次同线程 nudge）各自成条，旧「>1 条即 null」
+// 让 inbound wake 回合解析不到 threadId → 多开线程 ambiguous → a2a_send
+// thread_unbound 静音。收窄：同 threadId 归并取最新；不同 threadId 才判歧义。
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { register } from 'node:module'
+import { join } from 'node:path'
+import { installHomeIsolation } from './_home-isolation.mjs'
+
+register('./hooks-stub.mjs', import.meta.url)
+installHomeIsolation()
+
+const { A2AEdgeCollabPlugin } = await import('../lib/index.js')
+
+function makePlugin(home) {
+  const base = { on: () => () => {}, inject: () => {} }
+  return new A2AEdgeCollabPlugin(base, { edgeServices: false, selfName: 'A', workspaceRoot: join(home, 'ws'), approvalGate: 'off', logLevel: 'debug' })
+}
+
+test('LOOKUP-SAME-THREAD: 同会话同 threadId 多条元数据（nudge+report/多次 nudge）→ 单候选成立取最新', () => {
+  const home = process.env.USERPROFILE
+  const plugin = makePlugin(home)
+  const now = Date.now()
+  plugin._turnTaskByRequest.set('r1', { threadId: 't-same', sessionId: 's-agg', requestId: 'r1', at: now - 5000, kind: 'nudge' })
+  plugin._turnTaskByRequest.set('r2', { threadId: 't-same', sessionId: 's-agg', requestId: 'r2', at: now - 1000, kind: 'report' })
+  const hit = plugin._lookupTurnTask('s-agg', null)
+  assert.ok(hit, '同线程多条目不再误判并发')
+  assert.equal(hit.requestId, 'r2', '取最新一条')
+  assert.equal(hit.threadId, 't-same', 'threadId 同源')
+  plugin.stop?.()
+})
+
+test('LOOKUP-DIFF-THREAD: 同会话不同 threadId 并发（>1 条）→ 仍返回 null 不猜（防串线）', () => {
+  const home = process.env.USERPROFILE
+  const plugin = makePlugin(home)
+  const now = Date.now()
+  plugin._turnTaskByRequest.set('r1', { threadId: 't-a', sessionId: 's-agg', requestId: 'r1', at: now - 5000, kind: 'nudge' })
+  plugin._turnTaskByRequest.set('r2', { threadId: 't-b', sessionId: 's-agg', requestId: 'r2', at: now - 1000, kind: 'nudge' })
+  assert.equal(plugin._lookupTurnTask('s-agg', null), null, '不同线程并发 → null（不猜）')
+  // rpcId 精确命中主通路不受影响
+  assert.equal(plugin._lookupTurnTask('s-agg', 'r1')?.threadId, 't-a', 'rpcId 精确命中')
+  assert.equal(plugin._lookupTurnTask('s-agg', 'r2')?.threadId, 't-b', 'rpcId 精确命中二')
+  plugin.stop?.()
+})
+
+test('LOOKUP-SESSION-SCOPE: 他会话元数据不参与本会话归并', () => {
+  const home = process.env.USERPROFILE
+  const plugin = makePlugin(home)
+  const now = Date.now()
+  plugin._turnTaskByRequest.set('r1', { threadId: 't-1', sessionId: 's-other', requestId: 'r1', at: now, kind: 'nudge' })
+  plugin._turnTaskByRequest.set('r2', { threadId: 't-2', sessionId: 's-mine', requestId: 'r2', at: now, kind: 'nudge' })
+  assert.equal(plugin._lookupTurnTask('s-mine', null)?.threadId, 't-2', '只看本会话候选')
+  plugin.stop?.()
+})
