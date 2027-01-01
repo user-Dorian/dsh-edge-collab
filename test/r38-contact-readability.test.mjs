@@ -351,6 +351,35 @@ test('r38 R5[inline-chip]: 去信送达态=与时间同样式纯文字、位于�
   assert.ok(!CLIENT_SRC.includes('letterOutState'), '「对方处理中…」等待态已按用户反馈撤销（不保留）')
 })
 
+test('r38 R5[letter-time]: 对端来信时间移到卡片下方左对齐、仅显示时间（与我方去信时间同样式）；卡头只留【来自】+主题；归属注记仍在卡内', () => {
+  const ui = loadClient(null)
+  const wrap = ui.renderWakeLetterRows([{ from: '对外智能体-B', subject: '回复：联测-Q15-054816', body: '在，联测-Q15-054816 已收到，确认收到。', originNote: '原请求由「对外智能体」会话发起，不在本窗（详见该会话任务）' }], '14:43')
+  assert.equal(wrap.getAttribute('data-a2a-letter-rows'), '1', '来信行容器在')
+  const row = wrap.children[0]
+  const t = wrap.children[1]
+  assert.equal(row.getAttribute('data-a2a-letter-in'), '1', '来信卡片第一子')
+  assert.ok(t && t.getAttribute('data-a2a-letter-time') === '1', '时间行在卡片之后（wrap 第二子）')
+  assert.equal(t.parentElement, wrap, '时间位于卡片外下方')
+  assert.equal(t.textContent, '14:43', '只显示时间（无「已送达」前缀/无方向词）')
+  assert.ok(t.style.cssText.includes('font-size:13px') && t.style.cssText.includes('line-height:24px') && t.style.cssText.includes('font-weight:400') && t.style.cssText.includes('rgba(129,133,140,.92)'), '字号/行高/字重/颜色与我方去信时间一致')
+  assert.ok(!row.descendants().some((d) => d.tag === 'time' || d.getAttribute('data-a2a-letter-time') != null), '卡片内部不再包含时间（卡头行内时间退场）')
+  const head = row.children[0]
+  assert.equal(head.children.length, 1, '卡头只留【来自 对外智能体-B】')
+  assert.equal(head.children[0].textContent, '【来自 对外智能体-B】')
+  assert.equal(row.children[1].textContent, '主题：回复：联测-Q15-054816', '主题行保留')
+  const org = row.children[2]
+  assert.equal(org.getAttribute('data-a2a-letter-origin-note'), '1', 'Q15 归属注记仍在卡内')
+  assert.ok(/原请求由「对外智能体」会话发起/.test(org.textContent), '归属注记文案不变')
+  assert.equal(row.children[3].textContent, '在，联测-Q15-054816 已收到，确认收到。', '正文仍在卡内')
+  // 无时间不渲染时间行
+  const wrap2 = ui.renderWakeLetterRows([{ from: '对外智能体-B', subject: '', body: '正文' }], '')
+  assert.equal(wrap2.children.length, 1, '无时间文本不渲染时间行')
+  // 源码锚点
+  assert.ok(CLIENT_SRC.includes("t.setAttribute('data-a2a-letter-time', '1')"), '时间行语义务实标记')
+  assert.ok(!CLIENT_SRC.includes('head.appendChild(t)'), '卡头行内时间已移除')
+  assert.ok(CLIENT_SRC.includes('margin:4px 0 0 2px;padding:0;font-size:13px;line-height:24px;font-weight:400'), '卡片下方左对齐时间样式锚')
+})
+
 test('r38 R5[attribution]: 回信原请求不在本窗时加归属注记（Q15 案例）；本窗直发的一来一往不加注', () => {
   const ui = loadClient(null)
   const { letterInOriginNote } = ui
