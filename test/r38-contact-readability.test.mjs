@@ -257,6 +257,7 @@ test('r38 R1[wire]: 联系窗本机处理块接入 + 原生样式锚 + 旧拍 wo
   assert.ok(CLIENT_SRC.includes('[data-a2a-contact-window="1"] [data-chat-flow-kind="turn-trigger"],[data-a2a-contact-window="1"] [data-chat-flow-kind="user"]{margin-top:16px!important}'), '组间统一 16px')
   assert.ok(CLIENT_SRC.includes('[data-a2a-contact-window="1"] [data-chat-flow-kind="turn-process"]{margin-top:16px!important}'), '0.2.22 对端来信卡→本机处理组（我方侧独立组）组间 16px')
   assert.ok(CLIENT_SRC.includes('[data-a2a-contact-window="1"] [data-a2a-local-side="own"]{display:flex!important;flex-direction:column!important;align-items:flex-end!important}'), '0.2.22 本机处理块（折叠栏+原生轨迹）右对齐=我方侧独立组，与对端来信卡分组')
+  assert.ok(CLIENT_SRC.includes('[data-a2a-contact-window="1"] [data-a2a-local-side="own"] > [data-slot="conversation.chat.node"] > *{width:fit-content!important;max-width:100%!important}'), '0.2.22 展开的原生处理轨迹件收窄右对齐紧跟折叠栏（同一视觉块）')
   assert.ok(CLIENT_SRC.includes(':has([data-a2a-receipt-fold="1"]){display:none!important}'), '纯收执回复流件整件隐藏（不留幽灵间距）')
   assert.ok(CLIENT_SRC.includes('nbNow.click(); // 原生展开/收起处理轨迹（零改写）'), '展开=程序触发宿主原生 turn-process（原生处理轨迹 DOM，纯收执/内容统一路径）')
   assert.ok(!CLIENT_SRC.includes("localBarKind = 'receipt'"), '无旧纯收执翻原文分支残留')
