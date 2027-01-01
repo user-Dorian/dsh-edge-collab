@@ -5,7 +5,7 @@
 import { test, beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { installHomeIsolation } from './_home-isolation.mjs'
@@ -96,4 +96,65 @@ test('r40 FIX[attr]: 时间窗外旧 nudge 不劫持新回合（无唯一候选�
   assert.equal(info.rpcId, 'host-rpc-xyz', '窗外旧 nudge 不改写 rpcId')
   const resolved = plugin._resolveTurnThreadId('session-agg', { rpcId: info.rpcId, nudgeMeta: plugin._lookupTurnTask('session-agg', info.rpcId) })
   assert.equal(resolved.threadId, null, '多非终态线程无身份线索→拒绝猜')
+})
+
+// ── r41（0.2.24）身份认知 + force_none 误杀修复 ───────────────────────────────
+test('r41 FIX[identity]: 改名后运行时上下文/联系窗上下文立即使用生效对外名（effectiveSelfName=override 优先），不直读旧 cfg', () => {
+  const plugin = makePlugin()
+  plugin.cfg.displayName = 'A'
+  assert.equal(plugin.effectiveSelfName(), 'A', '未改名=cfg 默认名')
+  const rn = plugin.setSelfDisplayName('Atlas')
+  assert.equal(rn.effective, 'Atlas')
+  assert.equal(plugin.effectiveSelfName(), 'Atlas', 'effectiveSelfName=override 优先')
+  plugin.sessionRoleOfServer = () => 'rail'
+  const mainCtx = plugin.buildPresetRuntimeContext({ sessionId: 'session-agg' })
+  const mt = String(mainCtx.text || '')
+  assert.ok(mt.includes('你的对外名（本设备显示名，以这里为准）：Atlas'), 'rail/普通会话上下文=生效名 Atlas')
+  assert.ok(!mt.includes('本设备显示名：A'), '旧直读形态已移除')
+  plugin.sessionRoleOfServer = () => 'contact'
+  const contactCtx = plugin.buildPresetRuntimeContext({ sessionId: 'session-c' })
+  const ct = String(contactCtx.text || '')
+  assert.ok(ct.includes('你的对外名：Atlas'), '联系窗运行时上下文也写明生效对外名（回信署名/对端所见一致）')
+  plugin.setSelfDisplayName('   ')
+  assert.equal(plugin.effectiveSelfName(), 'A', '清空=回退 cfg')
+  const SRC = readFileSync(new URL('../lib/index.js', import.meta.url), 'utf8')
+  assert.ok(!SRC.includes("'本设备显示名：' + displayNameOf(this.cfg)"), '旧注入行已移除')
+  assert.ok(!SRC.includes('from: displayNameOf(this.cfg),'), 'threadSend 信封署名走生效名')
+  assert.ok(!SRC.includes('const wanted = displayNameOf(this.cfg)'), '置顶会话标题联动走生效名')
+  assert.ok(SRC.includes('effectiveSelfName() {'), '统一生效名方法在锤')
+})
+
+test('r41 FIX[force_none]: 模型显式 a2a_send 工具发送不被 force_none 误杀（清抑制+真出站）；自动块/自动源仍被抑制', async () => {
+  const plugin = makePlugin()
+  const tid = 't-cw-r41-force'
+  recordThread(tid, 'session-agg', 'self', DEV_A, '交付确认', { peerDeviceId: DEV_B, peerName: '对外智能体-B', initiatorSource: 'contact-direct' }, plugin._paths)
+  mkdirSync(join(process.env.USERPROFILE, '.dsh'), { recursive: true })
+  writeFileSync(join(process.env.USERPROFILE, '.dsh', 'a2a-contacts.json'), JSON.stringify({ contacts: { [DEV_B]: { deviceId: DEV_B, displayName: '对外智能体-B', updatedAt: '2026-12-31T00:00:00.000Z' } } }))
+  const outbox = join(process.env.USERPROFILE, '.dsh', 'a2a-data', 'outbox')
+  const countOut = () => { try { return readdirSync(outbox).filter((n) => n.endsWith('.json')).length } catch { return 0 } }
+  plugin._forceNone.set(tid, Date.now() + 10 * 60_000)
+  const b0 = countOut()
+  const rTool = await plugin.dispatchParsedSend(
+    { target: '对外智能体-B', body: '交付已确认，文件与校验结果收到。', json: { a2a_subject: '交付确认', a2a_body: '交付已确认，文件与校验结果收到。' }, source: 'tool' },
+    'session-agg',
+    { rpcId: 'tool-r41-1', trigger: 'nudge', threadId: tid, source: 'tool' },
+  )
+  assert.equal(rTool.ok, true, '显式工具发送放行（旧实现 reason=force_none 误杀）')
+  assert.ok(rTool.envelopeId, '信封已装配')
+  assert.equal(countOut(), b0 + 1, 'outbox 真出站 1 封')
+  assert.equal(plugin._forceNone.get(tid), undefined, '放行同时清掉该线程 force_none（对话因显式回信重开）')
+  plugin._forceNone.set(tid, Date.now() + 10 * 60_000)
+  const b1 = countOut()
+  const rAuto = await plugin.dispatchParsedSend(
+    { target: '对外智能体-B', body: '自动收尾块回复', json: { a2a_subject: 'x', a2a_body: '自动收尾块回复' }, source: 'rpc' },
+    'session-agg',
+    { rpcId: 'auto-r41-1', trigger: 'nudge', threadId: tid, source: 'rpc' },
+  )
+  assert.equal(rAuto.ok, false, '自动块回复仍被抑制')
+  assert.equal(rAuto.reason, 'force_none')
+  assert.equal(countOut(), b1, '自动块零出站')
+  assert.ok(plugin._forceNone.get(tid) > Date.now(), '自动块不消费 force_none')
+  let logTxt = ''
+  try { const dir = join(process.env.USERPROFILE, '.dsh', 'a2a-logs'); for (const n of readdirSync(dir)) logTxt += readFileSync(join(dir, n), 'utf8') } catch { /* none */ }
+  assert.ok(/"code":"force_none_cleared"[^\n]*"reason":"a2a_send_tool"/.test(logTxt), 'force_none_cleared 日志 reason=a2a_send_tool')
 })

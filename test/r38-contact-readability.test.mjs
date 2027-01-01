@@ -113,7 +113,7 @@ test('r38 R1[predicate]: 纯收执/不回信声明判据保守——回执腔命
   assert.equal(isReceiptAckText(null), false, 'null 不命中')
 })
 
-test('r38 R1[fold]: 来信触发的本机回合=原生样式「本机处理」折叠块（上方折叠栏/纯收执原文一律隐藏不可展开/点击统一走原生 turn-process）；本机处理块标记我方侧；真实内容回复可见；直发回合不挂', () => {
+test('r38 R1[fold]: 来信触发的本机回合=原生样式「本机处理」折叠块（0.2.24：来信触发的白底回复正文一律默认折叠/纯收执同样隐藏不可展开/点击统一走原生 turn-process）；本机处理块标记我方侧；非来信原生回复可见；直发回合不挂', () => {
   const ui = loadClient(null)
   const { localBarLabel, localBarText, RECEIPT_CHIP_LABEL } = ui
   // 纯函数：折叠栏文案
@@ -184,11 +184,13 @@ test('r38 R1[fold]: 来信触发的本机回合=原生样式「本机处理」�
   assert.equal(a.nativeBtn.getAttribute('aria-expanded'), 'false', '宿主原生处理轨迹收起')
   assert.equal(barA.getAttribute('aria-expanded'), 'false')
   assert.equal(barA.textContent, RECEIPT_CHIP_LABEL + ' ⌄', '收起态角标复位')
-  // 2) 真实内容回复：折叠栏「本机处理 · 用时 3 秒 ⌄」+ 最终回复正文原样可见（不折）
+  // 2) 来信触发的白底回复（0.2.24 用户令：白底无气泡=本机思考/结果，默认折叠；窗口主体=信件往来）：
+  //    折叠栏「本机处理 · 用时 3 秒 ⌄」+ 回复正文默认折叠隐藏（DOM 保留，点击展开原生处理轨迹）
   const barB = b.procNode.children.find((x) => x.className === 'a2a-local-bar')
   assert.ok(barB, '真实内容回合同样有本机处理折叠栏')
   assert.equal(barB.textContent, '本机处理 · 用时 3 秒 ⌄', '无处理轨迹时省略条数只报用时')
-  assert.equal(b.nodeDiv.getAttribute('data-a2a-receipt-fold'), null, '真实内容回复不折隐藏')
+  assert.equal(b.nodeDiv.getAttribute('data-a2a-receipt-fold'), '1', '0.2.24 来信触发的白底回复默认折叠（不占窗口正文）')
+  assert.ok(b.content.parentElement === b.nodeDiv, '折叠只隐藏不删原文')
   // 点击 → 程序触发宿主原生 turn-process 按钮展开处理轨迹（原生 DOM，零改写）
   barB.click()
   assert.equal(b.nativeBtn.nativeClicks, 1, '点击折叠栏 → 触发宿主原生 turn-process 展开')
@@ -197,10 +199,10 @@ test('r38 R1[fold]: 来信触发的本机回合=原生样式「本机处理」�
   barB.click()
   assert.equal(b.nativeBtn.getAttribute('aria-expanded'), 'false', '再点 → 原生收起')
   assert.equal(barB.textContent, '本机处理 · 用时 3 秒 ⌄', '收起态复位')
-  // 3) 有工具调用回合：折叠栏含「处理轨迹 2 条 · 用时 4 秒」，最终回复可见；展开走原生
+  // 3) 有工具调用回合（如 a2a_send 回信）：折叠栏含「处理轨迹 2 条 · 用时 4 秒」，白底回复同样默认折叠；展开走原生
   const barC = c.procNode.children.find((x) => x.className === 'a2a-local-bar')
   assert.equal(barC.textContent, '本机处理 · 处理轨迹 2 条 · 用时 4 秒 ⌄', '工具回合折叠栏=本机处理 · 处理轨迹 N 条 · 用时 X 秒')
-  assert.equal(c.nodeDiv.getAttribute('data-a2a-receipt-fold'), null, '工具回合回复正文不折')
+  assert.equal(c.nodeDiv.getAttribute('data-a2a-receipt-fold'), '1', '0.2.24 工具回合白底回复同样默认折叠（我方去信由蓝气泡投影呈现）')
   barC.click()
   assert.equal(c.nativeBtn.nativeClicks, 1, '工具回合展开原生处理轨迹')
   assert.equal(c.nativeBtn.getAttribute('aria-expanded'), 'true')
@@ -235,14 +237,20 @@ test('r38 R1[fold]: 来信触发的本机回合=原生样式「本机处理」�
   ui.applyContactReceiptFold(main)
   assert.equal(a.procNode.children.filter((x) => x.className === 'a2a-local-bar').length, 1, '重复清扫幂等（单折叠栏）')
   assert.equal(a.procNode.children[0].className, 'a2a-local-bar', '折叠栏仍在最上方')
-  // 6) 纯收执条件不再满足（文本改真实内容）→ 自愈展开原文 + 标签转真实内容形态
+  // 6) 纯收执文本变真实内容（仍是来信触发回合）→ 0.2.24 白底回复仍默认折叠，仅折叠栏标签转真实内容形态
   a.content.textContent = '新的真实回复：已把结果整理成三条。'
   ui.applyContactReceiptFold(main)
-  assert.equal(a.nodeDiv.getAttribute('data-a2a-receipt-fold'), null, '不再纯收执 → 回复原文不再折叠')
+  assert.equal(a.nodeDiv.getAttribute('data-a2a-receipt-fold'), '1', '来信触发回合（非纯收执）仍默认折叠白底回复')
   assert.equal(a.proc.getAttribute('data-a2a-local-side'), 'own', '内容回合本机处理块仍属我方侧组')
   const barA2 = a.procNode.children.find((x) => x.className === 'a2a-local-bar')
   assert.equal(barA2.textContent, '本机处理 · 用时 2 秒 ⌄', '折叠栏标签转为真实内容形态（含用时）')
   assert.ok(a.content.parentElement === a.nodeDiv, '原文仍在 DOM')
+  // 6b) 非来信触发回合的原生回复保持可见、不挂栏（用户直发/非唤醒回合原生形态）
+  const g = mkTurn(7, { text: '用户直发后原生会话里的模型回复，不是来信触发。', letter: false })
+  ui.applyContactReceiptFold(main)
+  assert.equal(g.nodeDiv.getAttribute('data-a2a-receipt-fold'), null, '非来信回合原生回复不折叠')
+  assert.equal(g.procNode.children.filter((x) => x.className === 'a2a-local-bar').length, 0, '非来信普通回合不挂本机处理栏')
+  assert.equal(g.proc.getAttribute('data-a2a-local-side'), null, '非来信普通回合不标我方侧')
 })
 
 test('r38 R1[wire]: 联系窗本机处理块接入 + 原生样式锚 + 旧拍 worklog 毒标退场 + 处理轨迹 chip 保留', () => {
@@ -412,4 +420,39 @@ test('r38 R5[attribution]: 回信原请求不在本窗时加归属注记（Q15 �
   assert.ok(CLIENT_SRC.includes("b.originNote = letterInOriginNote(b, LETTER_ENH.out, visibleOutBodies) ?? '';"), 'applyContactLetterRows 计算归属注记')
   assert.ok(CLIENT_SRC.includes("org.setAttribute('data-a2a-letter-origin-note', '1');"), '来信行渲染归属注记行')
   assert.ok(CLIENT_SRC.includes("const visibleOutBodies = new Set([...(mainEl.querySelectorAll?.('[data-chat-flow-kind=\"user\"] [class*=\"bubble\"]') ?? [])]"), '拉取本窗可见去信原话集合')
+})
+
+// ── 6. 0.2.24 工具去信蓝气泡投影（我方发出的信在联系窗可见+送达状态，直发去重）──────
+test('r41 UI[out-proj]: 工具发出的信投影成我方蓝色去信气泡（带送达状态/发送时间）；直发原生气泡去重；幂等/清理', () => {
+  const ui = loadClient(null)
+  const ts = '2026-01-01T07:11:53.000Z'
+  const out = [
+    { id: 'm-direct', dir: 'out', status: 'sent', body: '请继续处理刚才的 selfcheck 文件', ts, threadId: 't-a' },
+    { id: 'm-tool', dir: 'out', status: 'sent', body: '你好，对账结果如下：未办结 0 项。', ts, threadId: 'e2b740ea' },
+    { id: 'm-queued', dir: 'out', status: 'queued', body: '排队中的新任务', ts: '2026-01-01T07:12:00.000Z', threadId: 't-b' },
+    { id: 'm-empty', dir: 'out', status: 'sent', body: '   ', ts },
+  ]
+  const natives = new Set(['请继续处理刚才的 selfcheck 文件'])
+  const plan = ui.planOutLetterProjection(out, natives, new Set())
+  assert.equal(plan.add.length, 2, '仅工具发出且未在直发气泡呈现的信被投影（空正文/直发去重）')
+  assert.equal(JSON.stringify(plan.add.map((x) => x.id)), JSON.stringify(['m-tool', 'm-queued']), '按发送时间升序')
+  assert.equal(plan.add[0].status, '已送达', 'sent→已送达')
+  assert.equal(plan.add[0].time, ui.shortClock(ts), '真实发送时间 HH:MM')
+  assert.equal(plan.add[1].status, '已入队', 'queued→已入队')
+  const plan2 = ui.planOutLetterProjection(out, natives, new Set(['m-tool', 'm-gone']))
+  assert.equal(JSON.stringify(plan2.add.map((x) => x.id)), JSON.stringify(['m-queued']), '已投影 id 不重复')
+  assert.equal(JSON.stringify(plan2.stale), JSON.stringify(['m-gone']), '不再存在的投影节点进清理列表')
+  const row = ui.buildOutLetterBubble(plan.add[0])
+  assert.ok(String(row.className).includes('a2a-mrow-self'), '我方侧右对齐行')
+  assert.equal(row.getAttribute('data-a2a-letter-out-proj'), 'm-tool', '信封 id 幂等锚')
+  const stack = row.children[0]
+  const bubble = stack.children[0]
+  assert.equal(bubble.className, 'a2a-bubble', '蓝色去信气泡样式（与直发同款）')
+  assert.equal(bubble.children[0].textContent, plan.add[0].body, '正文逐字')
+  const meta = stack.children[1]
+  assert.equal(meta.textContent, '已送达 ' + ui.shortClock(ts), '状态+真实发送时间')
+  assert.ok(CLIENT_SRC.includes('applyOutLetterProjection(mainEl, sid);'), 'applyContactPolish 接入去信投影')
+  assert.ok(CLIENT_SRC.includes("row.setAttribute(OUT_PROJ_ATTR, String(item.id));"), '投影节点幂等锚在锤')
+  assert.ok(CLIENT_SRC.includes("if (natives.has(body)) continue; // 直发原生气泡已呈现 → 去重"), '直发去重锚在锤')
+  assert.ok(CLIENT_SRC.includes("if (/a2a_send|已发送「/.test(tc))"), 'a2a_send 工具回合定位锚在锤')
 })

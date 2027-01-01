@@ -391,3 +391,26 @@ test('R27-G4c: fallbackApprovalCard——data_share/fence 同口径（无批准�
   assert.equal(nn.approve.length, 1, 'fallback 普通卡批准钮保留')
   assert.equal(nn.notice.length, 0, '普通卡无 noApprove notice')
 })
+
+// ── r41（0.2.24）：无人值守零弹窗止血——宿主机 shell/跨主机传输/外网工具在 edge 会话直接拒绝 ──
+test('R41-NOPOPUP: edge 会话 host_shell/host_file_transfer/web 类工具 tools/pre-execute 直接 deny（不走到宿主审批弹窗）；范围内文件工具照常放行', async () => {
+  const home = makeHome()
+  const plugin = makePlugin(home)
+  try {
+    for (const [tool, args] of [
+      ['host_shell', { command: 'Get-ChildItem', description: 'list dir' }],
+      ['pwsh', { command: 'Get-ChildItem' }],
+      ['host_file_transfer', { direction: 'push', hostPath: join(home, '.dsh', 'a2a-workspace', 'a.txt'), vmPath: '/tmp/a.txt', description: 'push' }],
+      ['web_search', { query: 'x' }],
+    ]) {
+      const r = await plugin.isolationGateDecision(execOf(tool, args), () => NEXT)
+      assert.equal(r?.kind, 'deny', tool + ' → deny（不落宿主审批弹窗）')
+      assert.ok(!String(r.reason).includes('[a2a-fence'), tool + ' 理由不露内部码')
+    }
+    const ROOT = (h) => join(h, '.dsh', 'a2a-workspace')
+    assert.equal(await plugin.isolationGateDecision(execOf('read', { file_path: join(ROOT(home), 'deliverables', 'a.md') }), () => NEXT), NEXT, '工作区内读=放行')
+    assert.equal(await plugin.isolationGateDecision(execOf('write', { file_path: join(ROOT(home), 'deliverables', 'b.md') }), () => NEXT), NEXT, '工作区内写=放行')
+    assert.equal(await plugin.isolationGateDecision(execOf('a2a_edge_workspace_info', { list: true }), () => NEXT), NEXT, '工作区信息工具（列目录替代）=放行')
+    assert.equal(await plugin.isolationGateDecision(execOf('a2a_send', { target: 'B', body: 'x' }), () => NEXT), NEXT, 'a2a_send=放行')
+  } finally { await plugin.stop() }
+})
