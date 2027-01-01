@@ -1,0 +1,258 @@
+// r38（0.2.21）联系人会话窗可读性核：
+//   1. 模型纯收执/不回信回合折叠为弱化行「已收对端回执 · 无需回复」（可展开原文，不删原消息）；
+//      真实有内容的模型回复原样保留；判据保守（无需回信声明 + 回执语境 + 无问句 + 无夹带 + 无工具调用 + 有来信逐字行）。
+//   2. 「处理轨迹 N 条」fold chip 样式留白（保留点击展开功能）。
+//   3. 右栏联系窗摘要字段语义统一：线程主题 / 最近信件（来信·去信 · 预览截断）。
+//   4. 审计历史等时间改本地时区（fmtTime）；工作台接收幽灵行根因（终态标注信封投影）。
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import vm from 'node:vm'
+import { register } from 'node:module'
+
+register('./hooks-stub.mjs', import.meta.url)
+
+const HERE = dirname(fileURLToPath(import.meta.url))
+const CLIENT_SRC = readFileSync(join(HERE, '..', 'lib', 'client.js'), 'utf8')
+const SERVER_SRC = readFileSync(join(HERE, '..', 'lib', 'index.js'), 'utf8')
+
+// ── 迷你 DOM（够 applyContactReceiptFold 用）────────────────────────────────
+function mkEl(tag) {
+  const el = {
+    tag, children: [], attrs: {}, listeners: {}, style: {}, parentElement: null, nodeType: 1,
+    className: '', textContent: '', title: '', type: '',
+    setAttribute(n, v) { this.attrs[n] = String(v) },
+    getAttribute(n) { return n in this.attrs ? this.attrs[n] : null },
+    hasAttribute(n) { return n in this.attrs },
+    removeAttribute(n) { delete this.attrs[n] },
+    appendChild(c) { c.parentElement = this; this.children.push(c); return c },
+    removeChild(c) { const i = this.children.indexOf(c); if (i >= 0) this.children.splice(i, 1); c.parentElement = null },
+    remove() { if (this.parentElement) this.parentElement.removeChild(this) },
+    addEventListener(t, fn) { (this.listeners[t] = this.listeners[t] ?? []).push(fn) },
+    click() { for (const fn of (this.listeners.click ?? [])) fn({ stopPropagation() { } }) },
+    matches(sel) {
+      const m = /^\[([^\]=]+)(?:="([^"]*)")?\]$/.exec(String(sel))
+      if (!m) return false
+      const v = this.attrs[m[1]]
+      return v != null && (m[2] === undefined || v === m[2])
+    },
+    descendants() { const out = []; const walk = (n) => { for (const c of n.children) { out.push(c); walk(c) } }; walk(this); return out },
+    querySelectorAll(sel) {
+      const s = String(sel)
+      if (s.startsWith(':scope > .')) {
+        const cls = s.slice(':scope > .'.length)
+        return this.children.filter((c) => String(c.className ?? '').split(/\s+/).includes(cls))
+      }
+      return this.descendants().filter((n) => matchGroup(n, s))
+    },
+    querySelector(sel) { return this.querySelectorAll(sel)[0] ?? null },
+  }
+  return el
+}
+function matchOne(n, part) {
+  part = part.trim()
+  if (part.startsWith('.')) return String(n.className ?? '').split(/\s+/).includes(part.slice(1))
+  // [attr] / [attr="v"] 支持组合如 [data-chat-node-key][data-chat-flow-kind]
+  const reqs = [...part.matchAll(/\[([^\]=]+)(?:="([^"]*)")?\]/g)]
+  if (!reqs.length) return false
+  return reqs.every((m) => { const v = n.attrs?.[m[1]]; return v != null && (m[2] === undefined || v === m[2]) })
+}
+function matchGroup(n, sel) { return String(sel).split(',').some((p) => matchOne(n, p)) }
+
+function loadClient(sid) {
+  let loaded = null
+  const lsStore = {}
+  if (sid) lsStore['dsh.sessions.current'] = JSON.stringify({ sessionId: sid })
+  const bootMain = mkEl('div'); bootMain.setAttribute('data-slot', 'main')
+  const sandbox = {
+    window: { __ModuleLoader__: { load: (m) => { loaded = m } }, addEventListener: () => { }, removeEventListener: () => { }, innerWidth: 1280 },
+    document: {
+      readyState: 'complete', createElement: (t) => mkEl(t),
+      querySelector: (s) => (s === '[data-slot="main"]' ? bootMain : null),
+      querySelectorAll: () => [], getElementById: () => null,
+      body: { appendChild: () => { }, removeChild: () => { }, children: [], dataset: {}, setAttribute() { }, removeAttribute() { } },
+      addEventListener: () => { }, removeEventListener: () => { },
+    },
+    localStorage: { getItem: (k) => (k in lsStore ? lsStore[k] : null), setItem: (k, v) => { lsStore[k] = String(v) }, removeItem: (k) => { delete lsStore[k] } },
+    require: (name) => {
+      if (name === 'react') return { createElement: (t, p, ...c) => ({ t, p, c: c.flat() }) }
+      if (name === 'react-dom/client') return { createRoot: () => ({ render: () => { } }) }
+      throw new Error('unexpected require: ' + name)
+    },
+    Symbol, Object, Array, JSON, Math, Date, Promise, console, Error, String, Number, Boolean, RegExp, Map, Set, Infinity, NaN,
+    isFinite, parseInt, parseFloat, isNaN,
+    setTimeout, clearTimeout, setInterval, clearInterval, MutationObserver: class { observe() { } disconnect() { } },
+  }
+  vm.runInNewContext(CLIENT_SRC, sandbox, { filename: 'client.js' })
+  assert.ok(loaded, 'loader.load 未被调用')
+  return loaded.factory(sandbox.require).__ui
+}
+
+// ── 1. 纯收执判据 ────────────────────────────────────────────────────────────
+test('r38 R1[predicate]: 纯收执/不回信声明判据保守——回执腔命中，真实内容/问句/夹带/超长不命中', () => {
+  const ui = loadClient(null)
+  const { isReceiptAckText } = ui
+  const Q14 = '「对外智能体-B」已回复「联测-Q14-053518」：「在，联测-Q14-053518 已收到，确认收到。」\n\n这封回复属于收妥回执，已经由直达信道送达对方；我不需要再代发，也不需要回信，本轮没有回信。'
+  assert.equal(isReceiptAckText(Q14), true, '0.2.20 真机实拍 Q14 冗余腔 → 命中')
+  assert.equal(isReceiptAckText('「对外智能体-B」已确认收到「联测-N-151927」，对方收信正常，此条为收妥回执。这条联测已达成，属于回执通报，不需要回复，本轮没有回信。'), true, '回执通报形态')
+  assert.equal(isReceiptAckText('「对外智能体-B」回了回执：已收到「审计历史实机-0147」，确认收到。\n\n这条只是回执，不需要回复，本轮也没有回信。'), true, '「本轮也没有回信」也字形态')
+  assert.equal(isReceiptAckText('「直达复验-R36-0500」已由直达信道送达，「对外智能体-B」回了回执：对方确认已收到，确认收到。\n\n这条回执不需要再回，本轮没有回信。'), true, '不需要再回形态')
+  assert.equal(isReceiptAckText('此前发出的「联测-Q6-025940-0」确认信（信封 m-54d5ab）已收到「对外智能体-B」回执：对方回复「在，已收到联测-Q6-025940-0，确认收到」。该条已完成往返确认，无需回信，本轮没有回信。'), true, '无需回信形态')
+  // 负例：真实有内容/问句/夹带/无声明/超长/空
+  assert.equal(isReceiptAckText('「对外智能体-B」已回复：「7×8=56，这是你要的答案。」'), false, '无「不回信」声明 → 不折（真实回复）')
+  assert.equal(isReceiptAckText('对方确认收到。需要我继续追问吗？本轮没有回信。'), false, '含问句 → 在向用户征询，不折')
+  assert.equal(isReceiptAckText('「对外智能体-B」回了回执：确认收到。本轮没有回信。另外「联测-Q-155657」仍在等待回执。'), false, '夹带其他事项 → 有内容，不折')
+  assert.equal(isReceiptAckText('这封回信属于结果回报，已回复对端。'), false, '仅是汇报腔但没有不回信声明 → 不折')
+  assert.equal(isReceiptAckText('回执已到。本轮没有回信。' + '补充说明'.repeat(150)), false, '超 500 字 → 不折')
+  assert.equal(isReceiptAckText(''), false, '空文本不命中')
+  assert.equal(isReceiptAckText(null), false, 'null 不命中')
+})
+
+test('r38 R1[fold]: 来信回合纯收执文本折叠成弱化行（原文保留可展开/收起）；真实回复/有工具调用/无来信逐字行不折', () => {
+  const ui = loadClient(null)
+  const main = mkEl('div')
+  const mkTurn = (turn, { text, letter = true, tool = false, existingFold = false } = {}) => {
+    const wrap = mkEl('div')
+    const trigger = mkEl('div'); trigger.setAttribute('data-chat-node-key', 't' + turn); trigger.setAttribute('data-chat-flow-kind', 'turn-trigger'); trigger.setAttribute('data-chat-turn', String(turn))
+    const trigNode = mkEl('div'); trigNode.setAttribute('data-slot', 'conversation.chat.node')
+    if (letter) { const lr = mkEl('div'); lr.setAttribute('data-a2a-letter-in', '1'); trigNode.appendChild(lr) }
+    trigger.appendChild(trigNode); wrap.appendChild(trigger)
+    if (tool) {
+      const tc = mkEl('div'); tc.setAttribute('data-chat-node-key', 'tc' + turn); tc.setAttribute('data-chat-flow-kind', 'tool-call'); tc.setAttribute('data-chat-turn', String(turn))
+      wrap.appendChild(tc)
+    }
+    const step = mkEl('div'); step.setAttribute('data-chat-node-key', 'a' + turn); step.setAttribute('data-chat-flow-kind', 'assistant-step'); step.setAttribute('data-chat-turn', String(turn))
+    const nodeDiv = mkEl('div'); nodeDiv.setAttribute('data-slot', 'conversation.chat.node')
+    if (existingFold) { nodeDiv.setAttribute('data-a2a-receipt-fold', '1'); nodeDiv.setAttribute('data-a2a-receipt-open', '0') }
+    const content = mkEl('div'); content.className = 'x_markdown'; content.textContent = text
+    nodeDiv.appendChild(content)
+    if (existingFold) { const old = mkEl('button'); old.className = 'a2a-receipt-chip'; old.textContent = 'x'; nodeDiv.appendChild(old) }
+    step.appendChild(nodeDiv); wrap.appendChild(step)
+    main.appendChild(wrap)
+    return { nodeDiv, content }
+  }
+  const Q14 = '「对外智能体-B」已回复「联测-Q14-053518」：「在，联测-Q14-053518 已收到，确认收到。」这封回复属于收妥回执，已经由直达信道送达对方；我不需要再代发，也不需要回信，本轮没有回信。'
+  const a = mkTurn(1, { text: Q14 })
+  const b = mkTurn(2, { text: '对端问了一个问题，我回答：7×8=56，并建议下一步核对基准数据。' })
+  const c = mkTurn(3, { text: Q14, tool: true })
+  const d = mkTurn(4, { text: Q14, letter: false })
+  ui.applyContactReceiptFold(main)
+  // 1) 纯收执回合 → 折叠标记 + 弱化 chip；原消息节点仍在（未删除）
+  assert.equal(a.nodeDiv.getAttribute('data-a2a-receipt-fold'), '1', '纯收执回合打折叠标记')
+  assert.equal(a.nodeDiv.getAttribute('data-a2a-receipt-open'), '0', '默认折叠')
+  const chipA = a.nodeDiv.children.find((x) => x.className === 'a2a-receipt-chip')
+  assert.ok(chipA, '弱化行 chip 已挂')
+  assert.equal(chipA.textContent, ui.RECEIPT_CHIP_LABEL, 'chip 文案=已收对端回执 · 无需回复')
+  assert.equal(chipA.tag, 'button', 'chip=真实 button')
+  assert.ok(a.content.parentElement === a.nodeDiv, '原文节点保留在 DOM（禁止删除原消息）')
+  assert.equal(a.content.textContent, Q14, '原文逐字未改')
+  // 点击展开/收起
+  chipA.click()
+  assert.equal(a.nodeDiv.getAttribute('data-a2a-receipt-open'), '1', '点击 → 展开原文')
+  assert.equal(chipA.getAttribute('aria-expanded'), 'true')
+  chipA.click()
+  assert.equal(a.nodeDiv.getAttribute('data-a2a-receipt-open'), '0', '再点 → 收起')
+  assert.equal(chipA.getAttribute('aria-expanded'), 'false')
+  // 2) 真实回复原样保留
+  assert.equal(b.nodeDiv.getAttribute('data-a2a-receipt-fold'), null, '真实内容模型回复不折')
+  assert.equal(b.nodeDiv.children.length, 1, '真实回复零追加节点')
+  // 3) 有工具调用不折
+  assert.equal(c.nodeDiv.getAttribute('data-a2a-receipt-fold'), null, '回合内含工具调用 → 不折')
+  // 4) 无来信逐字行不折
+  assert.equal(d.nodeDiv.getAttribute('data-a2a-receipt-fold'), null, '无来信逐字行的回合不折')
+  // 5) 幂等：再跑一遍不重复挂 chip
+  ui.applyContactReceiptFold(main)
+  assert.equal(a.nodeDiv.children.filter((x) => x.className === 'a2a-receipt-chip').length, 1, '重复清扫幂等（单 chip）')
+  // 6) 条件不再满足（文本改真实内容）→ 自愈摘除标记与 chip
+  a.content.textContent = '新的真实回复：已把结果整理成三条。'
+  ui.applyContactReceiptFold(main)
+  assert.equal(a.nodeDiv.getAttribute('data-a2a-receipt-fold'), null, '不再符合判据 → 折叠标记摘除')
+  assert.equal(a.nodeDiv.children.filter((x) => x.className === 'a2a-receipt-chip').length, 0, '旧 chip 同步摘除')
+  assert.ok(a.content.parentElement === a.nodeDiv, '原文仍在 DOM')
+})
+
+test('r38 R1[wire]: 联系窗清扫接入收执折叠 + 旧拍一律折 assistant 的 worklog 毒标退场 + CSS 锚', () => {
+  assert.ok(CLIENT_SRC.includes('applyContactReceiptFold(mainEl);'), 'applyContactPolish 接入收执折叠')
+  assert.ok(CLIENT_SRC.includes('[data-a2a-receipt-fold="1"][data-a2a-receipt-open="0"] > :not(.a2a-receipt-chip){display:none!important}'), '折叠态 CSS 隐藏原正文（留 chip）')
+  assert.ok(CLIENT_SRC.includes('.a2a-receipt-chip{'), '弱化 chip 样式在锤')
+  assert.ok(CLIENT_SRC.includes("[data-chat-flow-kind=\"tool-call\"]") === false, '不按全局选择器误伤（仅回合内扫描）')
+  // 旧拍 applyPinboard 把全部 assistant 行标 worklog 折进「处理轨迹」——0.2.21 已删该标记段
+  const pinStart = CLIENT_SRC.indexOf('function applyPinboard(')
+  const pinEnd = CLIENT_SRC.indexOf('function applyContactLetterRows(', pinStart) // 跨 applyPinboard 后的 r36 段
+  const pinBlock = CLIENT_SRC.slice(pinStart, pinEnd)
+  assert.ok(!pinBlock.includes("body2.setAttribute('data-a2a-worklog', '1')"), 'applyPinboard 不再新产 assistant worklog 标记（模型回答原生显示）')
+  assert.ok(CLIENT_SRC.includes("if (role === 'rail' || role === 'contact') return"), 'cleanTimelineNode worklog 短路仍在（r35-D 不回退）')
+  // 处理轨迹 chip 功能保留（点击展开/收起 + 计数文案仍在）
+  assert.ok(CLIENT_SRC.includes('处理轨迹 '), '「处理轨迹 N 条」chip 文案与机制保留')
+  assert.ok(CLIENT_SRC.includes('.a2a-fold-chip{display:inline-flex;align-items:center;margin-top:6px;margin-bottom:2px;'), 'fold chip 上下留白（不贴边裁切）')
+  assert.ok(CLIENT_SRC.includes('scroll-margin-top:12px'), 'fold chip 滚动定位留白')
+})
+
+// ── 3. 右栏摘要字段语义统一 ─────────────────────────────────────────────────
+test('r38 R3[summary]: 右栏联系窗摘要=线程主题 + 最近信件（来信/去信 · 预览 30 字；旧服务端回落 lastDirectBody；缺字段整行不渲染）', () => {
+  const ui = loadClient(null)
+  const s1 = ui.dockSummaryLines({ subject: '回复：联测-Q14-053518', lastLetterBody: '在，联测-Q14-053518 已收到，确认收到。这是一段超过三十个字的回复正文用来验证截断行为是否正确', lastLetterDir: 'in', lastDirectBody: '请简单回一句确认收到' }, {})
+  assert.equal(s1.subject, '线程主题：回复：联测-Q14-053518', '第一行=线程主题（不再叫「当前会话」）')
+  assert.ok(s1.recent.startsWith('最近信件：来信 · 在，联测-Q14-053518'), '第二行=最近信件 + 方向 + 正文')
+  assert.equal(s1.recent.replace('最近信件：来信 · ', '').length, 30, '正文截断 30 字')
+  assert.ok(!s1.recent.startsWith('最近信件：去信'), '最近一条是来信 → 不误标去信')
+  const s2 = ui.dockSummaryLines({ subject: '联测-Q13', lastLetterBody: '请立刻给对端发一封信', lastLetterDir: 'out' }, {})
+  assert.equal(s2.recent, '最近信件：去信 · 请立刻给对端发一封信', '去信方向点名')
+  const s3 = ui.dockSummaryLines({ subject: '旧行', lastDirectBody: '旧服务端最近直发原话' }, {})
+  assert.equal(s3.recent, '最近信件：去信 · 旧服务端最近直发原话', '旧服务端缺 lastLetterBody → 回落 lastDirectBody（按去信）')
+  const s4 = ui.dockSummaryLines(null, { subject: '新协作会话', title: '对外智能体-B', lastDirectBody: null })
+  assert.equal(s4.subject, '线程主题：新协作会话', '草稿态主题回落 THREAD.subject')
+  assert.equal(s4.recent, null, '无任何信件正文 → null（整行不渲染，零空占位）')
+  const s5 = ui.dockSummaryLines({ subject: '', lastLetterBody: 'undefined', lastDirectBody: '' }, { title: '对外智能体-B' })
+  assert.equal(s5.subject, '线程主题：对外智能体-B', '主题空退联系人名')
+  assert.equal(s5.recent, null, '字面坏值/空串 → 不渲染')
+  // 服务端数据位在锤（queueList + threadIndex 两处只读透出）
+  assert.equal((SERVER_SRC.match(/lastLetterBody: String\(agg\?\.lastRow\?\.preview/g) ?? []).length, 2, 'queueList/threadIndex 均透出 lastLetterBody')
+  assert.ok(SERVER_SRC.includes("lastLetterDir: agg?.lastRow ?"), 'lastLetterDir 方向位在锤')
+})
+
+// ── 4. 本地时区时间 + 接收幽灵行根因 ───────────────────────────────────────
+test('r38 R4[time]: fmtTime 本地时区格式与宿主会话一致（同 Date 本地分量；非法值兜底不吐 Invalid Date）', () => {
+  const ui = loadClient(null)
+  const iso = '2026-12-31T12:35:11.000Z'
+  const d = new Date(iso)
+  const p2 = (n) => String(n).padStart(2, '0')
+  const want = d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds())
+  assert.equal(ui.fmtTime(iso), want, 'fmtTime=本地时区分量（UTC+8 下 20:35:11 而非 12:35:11）')
+  if (d.getTimezoneOffset() !== 0) assert.notEqual(ui.fmtTime(iso), '2026-12-31 12:35:11', '非 UTC 时区下不再显示 UTC 时刻')
+  assert.equal(ui.fmtTime(''), '—', '空值 —')
+  assert.equal(ui.fmtTime(null), '—', 'null —')
+  assert.equal(ui.fmtTime('not-a-date'), 'not-a-date', '非法值原样截断兜底')
+  assert.ok(CLIENT_SRC.includes("'data-a2a-audit-history-row'"), '审计历史行锚仍在')
+  // 审计历史行/发送记录时间均走 fmtTime（本地时区）
+  assert.ok(/data-a2a-audit-history-row[\s\S]{0,600}fmtTime\(r\.lastAt\)/.test(CLIENT_SRC), '审计历史行时间=fmtTime(r.lastAt)')
+})
+
+test('r38 R4[ghost]: 终态标注信封投影——已标注线程判终态（清工作台接收「处理中」幽灵行）；无标注不影响', async () => {
+  const { terminalAnnotationStates } = await import('../lib/index.js')
+  const tmp = mkdtempSync(join(tmpdir(), 'a2a-r38-'))
+  try {
+    const processed = join(tmp, 'processed')
+    const inbox = join(tmp, 'inbox')
+    mkdirSync(processed, { recursive: true }); mkdirSync(inbox, { recursive: true })
+    writeFileSync(join(processed, 'b6efc5-term-836a58759f1f.json'), JSON.stringify({
+      id: 'term-836a58759f1f', threadId: 't-cw-mybjoznb-17d7', ts: '2026-12-31T12:35:11.170Z',
+      body: '[a2a-terminal] state=done reasonCode=quiet_close\n主题：联测-F-203335',
+    }))
+    writeFileSync(join(processed, 'b6efc5-m-normal.json'), JSON.stringify({
+      id: 'm-normal', threadId: 't-normal', ts: '2026-12-31T12:33:40.891Z', body: '普通来信，不是终态标注',
+    }))
+    const st = terminalAnnotationStates({ processedDir: processed, inboxDir: inbox })
+    assert.equal(st.get('t-cw-mybjoznb-17d7'), 'done', 'F-203335 终态标注 → done（receipt 处理中幽灵行移出）')
+    assert.equal(st.has('t-normal'), false, '普通信封不入映射')
+    writeFileSync(join(inbox, 'x-term-exp.json'), JSON.stringify({ id: 'term-exp', threadId: 't-exp', body: '[a2a-terminal] state=expired' }))
+    const st2 = terminalAnnotationStates({ processedDir: processed, inboxDir: inbox })
+    assert.equal(st2.get('t-exp'), 'expired', 'inbox 未消费标注同样投影为终态')
+  } finally { try { rmSync(tmp, { recursive: true, force: true }) } catch { /* win handles */ } }
+  // queueSnapshot 接线锚：terminalAnnotationStates 兜底 threadStateOf
+  assert.ok(SERVER_SRC.includes('const annStates = (() => { try { return terminalAnnotationStates(P) } catch { return new Map() } })()'), 'queueSnapshot 接入终态标注投影')
+  assert.ok(SERVER_SRC.includes("const st = annStates.get(k)"), 'threadStateOf 读标注投影判终态')
+})
