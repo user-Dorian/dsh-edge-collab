@@ -120,5 +120,16 @@ test('r37 AH[wire]: 接线断言——工作台/联系人卡只计未结束；re
   assert.ok(SRC.includes('暂无历史任务——已回报/已结束的任务会归档到这里。'), '历史空态文案')
   // 服务端 queueList 透出（只读字段）
   assert.ok(SERVER.includes('closedReasonCode: entry.closedReasonCode ?? null,'), '服务端 queueList 透出 closedReasonCode')
-  assert.ok(SERVER.includes('reported: this._reportedThreads?.has?.(String(threadKey)) === true,'), '服务端 queueList 透出 reported（与 _warnCloseWithoutReport 同判据）')
+  assert.ok(SERVER.includes('reported: entry.reported === true || this.host?._reportedThreads?.has?.(String(threadKey)) === true,'), '服务端 queueList 透出 reported（台账持久判词 ∨ 插件实例内存集；0.2.18 修正：服务与插件不同实例，不能直接读 this._reportedThreads）')
+  assert.ok(SERVER.includes('const reportedAtClose = entry.reported === true || this._reportedThreads?.has?.(String(threadKey)) === true'), '收口时刻把已回报判词持久化进台账（重启不丢）')
+  assert.ok(SERVER.includes('closeThread({ ...entry, reported: reportedAtClose }, state, reason, now, reasonCode)'), '收口写 reported 进 entry')
+})
+
+test('r37 AH[persist]: 台账 normalizeEntry/closeThread 保留 reported 判词（重启后审计历史不误判）', async () => {
+  const { normalizeEntry, closeThread } = await import('../lib/lifecycle.mjs')
+  assert.equal(normalizeEntry({ state: 'open' }).reported, false, '旧行/缺字段缺省 false')
+  assert.equal(normalizeEntry({ state: 'expired', reported: true }).reported, true, 'normalizeEntry 保留 reported=true')
+  const closed = closeThread({ ...normalizeEntry({ state: 'open' }), reported: true }, 'expired', 'x', Date.now(), 'ttl')
+  assert.equal(closed.entry.reported, true, 'closeThread 展开 entry 保留 reported')
+  assert.equal(normalizeEntry(closed.entry).reported, true, '落盘→再读回 reported 仍在')
 })
