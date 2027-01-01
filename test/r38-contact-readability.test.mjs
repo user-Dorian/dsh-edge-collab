@@ -283,6 +283,7 @@ test('r38 R6[self-identity]: 我的对外名归全局「我方身份」区（不
   assert.ok(hits >= 3, 'selfIdentity 定义+无联系人分支+有联系人分支都渲染（全局可达）')
   assert.ok(CLIENT_SRC.includes("h('span', null, '给 TA 的备注')"), '联系人详情备注语义=我对对端的备注（非我的自身设置）')
   assert.ok(CLIENT_SRC.includes("'data-a2a-selfname-input'") && CLIENT_SRC.includes("'setSelfDisplayName'"), '改名 RPC 保留')
+  assert.ok(CLIENT_SRC.includes("'data-a2a-wb-self': ''"), '对外工作台（我方自身面板）身份行可改名，不选联系人也可见可改')
 })
 
 test('r38 R3[summary]: 右栏联系窗摘要=线程主题 + 最近信件（来信/去信 · 预览 30 字；旧服务端回落 lastDirectBody；缺字段整行不渲染）', () => {
