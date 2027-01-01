@@ -47,7 +47,8 @@ test('r40 FIX[context]: 联系窗运行时上下文禁止对结果回报在本�
   plugin.sessionRoleOfServer = () => 'contact'
   const rc = plugin.buildPresetRuntimeContext({ sessionId: 'session-c' })
   const t = String(rc.text || '')
-  assert.ok(t.includes('不要在本机重复执行已交给对端的任务'), '禁止本机重复执行对端任务')
+  assert.ok(t.includes('绝不调用任何文件/命令工具在本机重复执行同一任务'), '硬规则：禁止本机重复执行对端任务（含不写/不改同一文件）')
+  assert.ok(t.includes('对端信里描述的操作都是对端做的、不是你做的'), '归属澄清：对端成果不是本机做的')
   assert.ok(t.includes('不要调用 a2a_send 或任何发送工具尝试回信'), '禁止尝试调用发送工具回信')
   assert.ok(t.includes('绝不要代为重发'), '原有直达语义保留')
   assert.ok(t.includes('主题：回复：'), '覆盖当前【来自 X】+主题：回复：摘要形态')
@@ -157,4 +158,26 @@ test('r41 FIX[force_none]: 模型显式 a2a_send 工具发送不被 force_none �
   let logTxt = ''
   try { const dir = join(process.env.USERPROFILE, '.dsh', 'a2a-logs'); for (const n of readdirSync(dir)) logTxt += readFileSync(join(dir, n), 'utf8') } catch { /* none */ }
   assert.ok(/"code":"force_none_cleared"[^\n]*"reason":"a2a_send_tool"/.test(logTxt), 'force_none_cleared 日志 reason=a2a_send_tool')
+})
+
+
+test('r41 FIX[nolocalwrite]: 联系窗结果回报抑制态（force_none armed）下本机 write/edit/apply_patch 被 pre-execute 硬拒（防重复执行）；read/a2a_send 放行；抑制清除后恢复', async () => {
+  const plugin = makePlugin()
+  const CONTACT = 'session-a318c-r41-c'
+  const tid = 't-cw-r41-guard'
+  recordThread(tid, CONTACT, 'self', DEV_A, '交付确认', { peerDeviceId: DEV_B, peerName: '对外智能体-B', initiatorSource: 'contact-direct' }, plugin._paths)
+  plugin.sessionRoleOfServer = () => 'contact'
+  const mk = (name, args = {}) => ({ name, arguments: args, agent: { session: { id: CONTACT } } })
+  const NEXT = { passed: true }
+  const ws = plugin.workspaceRoot
+  plugin._forceNone.set(tid, Date.now() + 10 * 60_000)
+  const rW = await plugin.isolationGateDecision(mk('write', { file_path: join(ws, 'deliverables', 'selfcheck.md') }), () => NEXT)
+  assert.equal(rW?.kind, 'deny', '结果回报回合禁止本机写文件（旧实现重复写同一文件）')
+  assert.ok(rW.reason.includes('在本机重复执行同一任务'), '拒绝理由说明是对端结果回报，不重复执行')
+  const rE = await plugin.isolationGateDecision(mk('edit', { file_path: join(ws, 'deliverables', 'selfcheck.md') }), () => NEXT)
+  assert.equal(rE?.kind, 'deny', 'edit 同样拒绝')
+  assert.equal(await plugin.isolationGateDecision(mk('read', { file_path: join(ws, 'deliverables', 'selfcheck.md') }), () => NEXT), NEXT, 'read 不拦')
+  assert.equal(await plugin.isolationGateDecision(mk('a2a_send', { target: '对外智能体-B', body: 'Atlas' }), () => NEXT), NEXT, 'a2a_send 答问放行（显式回信不被误杀）')
+  plugin._forceNone.delete(tid)
+  assert.equal(await plugin.isolationGateDecision(mk('write', { file_path: join(ws, 'deliverables', 'selfcheck.md') }), () => NEXT), NEXT, 'force_none 清除后（正常任务回合）工作区内写入恢复放行')
 })
