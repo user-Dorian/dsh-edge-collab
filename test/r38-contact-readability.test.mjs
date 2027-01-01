@@ -254,8 +254,9 @@ test('r38 R1[wire]: 联系窗本机处理块接入 + 原生样式锚 + 旧拍 wo
   // 用户反馈：分组间距统一 + 去冗余（仅联系窗）
   assert.ok(CLIENT_SRC.includes("mainEl.setAttribute('data-a2a-contact-window', '1')"), '联系窗作用域标记在锤（仅 contact 窗）')
   assert.ok(CLIENT_SRC.includes('[data-a2a-contact-window="1"] [data-chat-flow-kind="turn-tail"]{display:none!important}'), '联系窗隐藏宿主 turn-tail 用量/时间冗余行')
-  assert.ok(CLIENT_SRC.includes('[data-a2a-contact-window="1"] [data-chat-flow-kind="turn-trigger"],[data-a2a-contact-window="1"] [data-chat-flow-kind="user"]{margin-top:16px!important}'), '组间统一 16px')
-  assert.ok(CLIENT_SRC.includes('[data-a2a-contact-window="1"] [data-chat-flow-kind="turn-process"]{margin-top:16px!important}'), '0.2.22 对端来信卡→本机处理组（我方侧独立组）组间 16px')
+  assert.ok(CLIENT_SRC.includes('[data-a2a-contact-window="1"] [data-chat-flow-kind="turn-trigger"]{margin-top:20px!important}'), '0.2.22 对端来信卡组间 20px（异组拉开）')
+  assert.ok(CLIENT_SRC.includes('[data-a2a-contact-window="1"] [data-chat-flow-kind="user"]{margin-top:8px!important}'), '0.2.22 本机处理栏贴紧我方去信气泡 8px（同组紧贴）')
+  assert.ok(CLIENT_SRC.includes('[data-a2a-contact-window="1"] [data-chat-flow-kind="turn-process"]{margin-top:20px!important}'), '0.2.22 对端来信卡→本机处理组（我方侧独立组）组间 20px')
   assert.ok(CLIENT_SRC.includes('[data-a2a-contact-window="1"] [data-a2a-local-side="own"] .a2a-local-bar{display:flex!important;width:fit-content!important;margin-left:auto!important}'), '0.2.22 本机处理折叠栏右对齐=我方侧独立组，与对端来信卡分组')
   assert.ok(CLIENT_SRC.includes('[data-a2a-contact-window="1"] [data-a2a-local-side="own"] .PEgw2q_row{justify-content:flex-end!important}'), '0.2.22 展开的原生处理轨迹行内容右对齐紧跟本机处理栏（同一视觉块）')
   assert.ok(CLIENT_SRC.includes('.ZBoSVG_root[data-a2a-local-side="own"] .ZBoSVG_title{margin-left:auto!important}'), '0.2.22 原生处理组标题（已完成分析）右对齐归我方侧')
