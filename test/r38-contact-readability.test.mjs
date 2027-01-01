@@ -112,17 +112,32 @@ test('r38 R1[predicate]: 纯收执/不回信声明判据保守——回执腔命
   assert.equal(isReceiptAckText(null), false, 'null 不命中')
 })
 
-test('r38 R1[fold]: 来信回合纯收执文本折叠为原生样式本机折叠栏（在原文上方/可展开收起/隐藏原「已完成」栏）；真实回复/有工具调用/无来信逐字行不折', () => {
+test('r38 R1[fold]: 来信触发的本机回合=原生样式「本机处理」折叠块（上方折叠栏/默认折叠/点击展开处理轨迹+原文）；纯收执弱化为一行并藏原文；真实内容回复可见；直发回合不挂', () => {
   const ui = loadClient(null)
+  const { localBarLabel, localBarText, RECEIPT_CHIP_LABEL } = ui
+  // 纯函数：折叠栏文案
+  assert.equal(localBarLabel('receipt', 0, 2), RECEIPT_CHIP_LABEL, '纯收执=本机处理 · 已收对端回执 · 无需回复')
+  assert.equal(localBarLabel('content', 2, 4), '本机处理 · 处理轨迹 2 条 · 用时 4 秒', '有处理轨迹回合=本机处理 · 处理轨迹 N 条 · 用时 X 秒')
+  assert.equal(localBarLabel('content', 0, 1), '本机处理 · 用时 1 秒', '无轨迹回合省略 N 条')
+  assert.equal(localBarText('content', false, 2, 4), '本机处理 · 处理轨迹 2 条 · 用时 4 秒 ⌄', '折叠态角标 ⌄')
+  assert.equal(localBarText('content', true, 2, 4), '本机处理 · 处理轨迹 2 条 · 用时 4 秒 ⌃', '展开态角标 ⌃')
+  assert.ok(RECEIPT_CHIP_LABEL.includes('本机处理'), '折叠栏明确归属本机处理')
+
   const main = mkEl('div')
-  const mkTurn = (turn, { text, letter = true, tool = false } = {}) => {
+  const mkTurn = (turn, { text, letter = true, tool = false, toolCalls = 0, dur = '2秒' } = {}) => {
     const wrap = mkEl('div')
     const trigger = mkEl('div'); trigger.setAttribute('data-chat-node-key', 't' + turn); trigger.setAttribute('data-chat-flow-kind', 'turn-trigger'); trigger.setAttribute('data-chat-turn', String(turn))
     const trigNode = mkEl('div'); trigNode.setAttribute('data-slot', 'conversation.chat.node')
     if (letter) { const lr = mkEl('div'); lr.setAttribute('data-a2a-letter-in', '1'); trigNode.appendChild(lr) }
     trigger.appendChild(trigNode); wrap.appendChild(trigger)
     const proc = mkEl('div'); proc.setAttribute('data-chat-node-key', 'p' + turn); proc.setAttribute('data-chat-flow-kind', 'turn-process'); proc.setAttribute('data-chat-turn', String(turn))
-    wrap.appendChild(proc)
+    const procNode = mkEl('div'); procNode.setAttribute('data-slot', 'conversation.chat.node')
+    const nativeBtn = mkEl('button'); nativeBtn.setAttribute('data-turn-process', String(turn))
+    nativeBtn.setAttribute('data-turn-process-messages', '0'); nativeBtn.setAttribute('data-turn-process-tool-calls', String(toolCalls)); nativeBtn.setAttribute('data-turn-process-subagents', '0')
+    nativeBtn.setAttribute('aria-expanded', 'false'); nativeBtn.textContent = '已完成，用时 ' + dur
+    nativeBtn.nativeClicks = 0
+    nativeBtn.addEventListener('click', () => { nativeBtn.nativeClicks += 1; const open = nativeBtn.getAttribute('aria-expanded') === 'true'; nativeBtn.setAttribute('aria-expanded', open ? 'false' : 'true') })
+    procNode.appendChild(nativeBtn); proc.appendChild(procNode); wrap.appendChild(proc)
     if (tool) {
       const tc = mkEl('div'); tc.setAttribute('data-chat-node-key', 'tc' + turn); tc.setAttribute('data-chat-flow-kind', 'tool-call'); tc.setAttribute('data-chat-turn', String(turn))
       wrap.appendChild(tc)
@@ -133,63 +148,79 @@ test('r38 R1[fold]: 来信回合纯收执文本折叠为原生样式本机折叠
     nodeDiv.appendChild(content)
     step.appendChild(nodeDiv); wrap.appendChild(step)
     main.appendChild(wrap)
-    return { nodeDiv, content, proc }
+    return { nodeDiv, content, proc, procNode, nativeBtn }
   }
   const Q14 = '「对外智能体-B」已回复「联测-Q14-053518」：「在，联测-Q14-053518 已收到，确认收到。」这封回复属于收妥回执，已经由直达信道送达对方；我不需要再代发，也不需要回信，本轮没有回信。'
   const a = mkTurn(1, { text: Q14 })
-  const b = mkTurn(2, { text: '对端问了一个问题，我回答：7×8=56，并建议下一步核对基准数据。' })
-  const c = mkTurn(3, { text: Q14, tool: true })
+  const b = mkTurn(2, { text: '对端问了一个问题，我回答：7×8=56，并建议下一步核对基准数据。', dur: '3秒' })
+  const c = mkTurn(3, { text: '我已整理结果并调用工具回复对端：三条要点如下。', tool: true, toolCalls: 2, dur: '4秒' })
   const d = mkTurn(4, { text: Q14, letter: false })
   ui.applyContactReceiptFold(main)
-  // 1) 纯收执回合 → 折叠标记 + 原生样式折叠栏（位于原文上方，明确归属本机处理）；原消息节点仍在（未删除）
-  assert.equal(a.nodeDiv.getAttribute('data-a2a-receipt-fold'), '1', '纯收执回合打折叠标记')
+  // 1) 纯收执回合：折叠栏在原生 turn-process 栏位（本回合最上方），原生按钮隐藏；回复原文默认隐藏但保留 DOM
+  const barA = a.procNode.children.find((x) => x.className === 'a2a-local-bar')
+  assert.ok(barA, '本机处理折叠栏已挂在本机回合原生栏位')
+  assert.equal(barA.tag, 'button', '折叠栏=真实 button')
+  assert.equal(barA.textContent, RECEIPT_CHIP_LABEL + ' ⌄', '纯收执弱化文案=本机处理 · 已收对端回执 · 无需回复 ⌄')
+  assert.equal(a.procNode.children[0], barA, '折叠栏在对应我方内容上方（首子节点，原生栏位）')
+  assert.equal(a.nativeBtn.getAttribute('data-a2a-local-native-btn'), '1', '原生「已完成，用时 N 秒」按钮隐藏（只留一个折叠栏）')
+  assert.equal(a.nodeDiv.getAttribute('data-a2a-receipt-fold'), '1', '纯收执回复原文打折叠标记')
   assert.equal(a.nodeDiv.getAttribute('data-a2a-receipt-open'), '0', '默认折叠')
-  const chipA = a.nodeDiv.children.find((x) => x.className === 'a2a-receipt-chip')
-  assert.ok(chipA, '本机处理折叠栏已挂')
-  assert.equal(chipA.tag, 'button', '折叠栏=真实 button')
-  assert.equal(chipA.textContent, ui.RECEIPT_CHIP_LABEL + ' ⌄', '折叠栏文案=本机处理 · 已收对端回执 · 无需回复 + 角标（明确归属本机）')
-  assert.ok(ui.RECEIPT_CHIP_LABEL.includes('本机处理'), '归属词「本机处理」在文案中')
-  assert.equal(a.nodeDiv.children[0], chipA, '折叠栏在对应内容上方（首子节点）')
   assert.ok(a.content.parentElement === a.nodeDiv, '原文节点保留在 DOM（禁止删除原消息）')
   assert.equal(a.content.textContent, Q14, '原文逐字未改')
-  assert.equal(a.proc.getAttribute('data-a2a-receipt-proc'), '1', '宿主原生「已完成，用时 N 秒」栏隐藏（只保留一个折叠栏）')
-  // 点击展开/收起
-  chipA.click()
-  assert.equal(a.nodeDiv.getAttribute('data-a2a-receipt-open'), '1', '点击 → 展开原文')
-  assert.equal(chipA.getAttribute('aria-expanded'), 'true')
-  assert.equal(chipA.textContent, ui.RECEIPT_CHIP_LABEL + ' ⌃', '展开态角标翻转')
-  chipA.click()
+  // 点击展开/收起（纯收执：展开原文，不触发宿主原生按钮）
+  barA.click()
+  assert.equal(a.nodeDiv.getAttribute('data-a2a-receipt-open'), '1', '点击 → 展开本机处理原文')
+  assert.equal(barA.getAttribute('aria-expanded'), 'true')
+  assert.equal(barA.textContent, RECEIPT_CHIP_LABEL + ' ⌃', '展开态角标翻转')
+  assert.equal(a.nativeBtn.nativeClicks, 0, '纯收执回合不弹宿主空处理面板')
+  barA.click()
   assert.equal(a.nodeDiv.getAttribute('data-a2a-receipt-open'), '0', '再点 → 收起')
-  assert.equal(chipA.getAttribute('aria-expanded'), 'false')
-  assert.equal(chipA.textContent, ui.RECEIPT_CHIP_LABEL + ' ⌄', '收起态角标复位')
-  // 2) 真实回复原样保留（不折、原生「已完成」栏保留）
-  assert.equal(b.nodeDiv.getAttribute('data-a2a-receipt-fold'), null, '真实内容模型回复不折')
-  assert.equal(b.nodeDiv.children.length, 1, '真实回复零追加节点')
-  assert.equal(b.proc.getAttribute('data-a2a-receipt-proc'), null, '真实回复回合原生栏不隐藏')
-  // 3) 有工具调用不折
-  assert.equal(c.nodeDiv.getAttribute('data-a2a-receipt-fold'), null, '回合内含工具调用 → 不折')
-  assert.equal(c.proc.getAttribute('data-a2a-receipt-proc'), null, '有工具调用回合原生栏保留')
-  // 4) 无来信逐字行不折
-  assert.equal(d.nodeDiv.getAttribute('data-a2a-receipt-fold'), null, '无来信逐字行的回合不折')
-  // 5) 幂等：再跑一遍不重复挂 chip
+  assert.equal(barA.getAttribute('aria-expanded'), 'false')
+  assert.equal(barA.textContent, RECEIPT_CHIP_LABEL + ' ⌄', '收起态角标复位')
+  // 2) 真实内容回复：折叠栏「本机处理 · 用时 3 秒 ⌄」+ 最终回复正文原样可见（不折）
+  const barB = b.procNode.children.find((x) => x.className === 'a2a-local-bar')
+  assert.ok(barB, '真实内容回合同样有本机处理折叠栏')
+  assert.equal(barB.textContent, '本机处理 · 用时 3 秒 ⌄', '无处理轨迹时省略条数只报用时')
+  assert.equal(b.nodeDiv.getAttribute('data-a2a-receipt-fold'), null, '真实内容回复不折隐藏')
+  // 点击 → 程序触发宿主原生 turn-process 按钮展开处理轨迹（原生 DOM，零改写）
+  barB.click()
+  assert.equal(b.nativeBtn.nativeClicks, 1, '点击折叠栏 → 触发宿主原生 turn-process 展开')
+  assert.equal(b.nativeBtn.getAttribute('aria-expanded'), 'true', '宿主原生处理轨迹展开')
+  assert.equal(barB.textContent, '本机处理 · 用时 3 秒 ⌃', '展开态角标翻转')
+  barB.click()
+  assert.equal(b.nativeBtn.getAttribute('aria-expanded'), 'false', '再点 → 原生收起')
+  assert.equal(barB.textContent, '本机处理 · 用时 3 秒 ⌄', '收起态复位')
+  // 3) 有工具调用回合：折叠栏含「处理轨迹 2 条 · 用时 4 秒」，最终回复可见；展开走原生
+  const barC = c.procNode.children.find((x) => x.className === 'a2a-local-bar')
+  assert.equal(barC.textContent, '本机处理 · 处理轨迹 2 条 · 用时 4 秒 ⌄', '工具回合折叠栏=本机处理 · 处理轨迹 N 条 · 用时 X 秒')
+  assert.equal(c.nodeDiv.getAttribute('data-a2a-receipt-fold'), null, '工具回合回复正文不折')
+  barC.click()
+  assert.equal(c.nativeBtn.nativeClicks, 1, '工具回合展开原生处理轨迹')
+  assert.equal(c.nativeBtn.getAttribute('aria-expanded'), 'true')
+  assert.equal(barC.textContent, '本机处理 · 处理轨迹 2 条 · 用时 4 秒 ⌃')
+  // 4) 直发（非来信触发）回合不挂本机处理折叠块、原生栏不动
+  assert.equal(d.procNode.children.filter((x) => x.className === 'a2a-local-bar').length, 0, '直发回合不挂本机处理块')
+  assert.equal(d.nativeBtn.getAttribute('data-a2a-local-native-btn'), null, '直发回合原生栏不隐藏')
+  // 5) 幂等：再跑一遍不重复挂栏
   ui.applyContactReceiptFold(main)
-  assert.equal(a.nodeDiv.children.filter((x) => x.className === 'a2a-receipt-chip').length, 1, '重复清扫幂等（单折叠栏）')
-  assert.equal(a.nodeDiv.children[0].className, 'a2a-receipt-chip', '重复清扫后折叠栏仍在最上方')
-  // 6) 条件不再满足（文本改真实内容）→ 自愈摘除标记与折叠栏 + 恢复原生「已完成」栏
+  assert.equal(a.procNode.children.filter((x) => x.className === 'a2a-local-bar').length, 1, '重复清扫幂等（单折叠栏）')
+  assert.equal(a.procNode.children[0].className, 'a2a-local-bar', '折叠栏仍在最上方')
+  // 6) 纯收执条件不再满足（文本改真实内容）→ 自愈展开原文 + 标签转真实内容形态
   a.content.textContent = '新的真实回复：已把结果整理成三条。'
   ui.applyContactReceiptFold(main)
-  assert.equal(a.nodeDiv.getAttribute('data-a2a-receipt-fold'), null, '不再符合判据 → 折叠标记摘除')
-  assert.equal(a.nodeDiv.children.filter((x) => x.className === 'a2a-receipt-chip').length, 0, '旧折叠栏同步摘除')
-  assert.equal(a.proc.getAttribute('data-a2a-receipt-proc'), null, '原生「已完成」栏恢复显示')
+  assert.equal(a.nodeDiv.getAttribute('data-a2a-receipt-fold'), null, '不再纯收执 → 回复原文不再折叠')
+  const barA2 = a.procNode.children.find((x) => x.className === 'a2a-local-bar')
+  assert.equal(barA2.textContent, '本机处理 · 用时 2 秒 ⌄', '折叠栏标签转为真实内容形态（含用时）')
   assert.ok(a.content.parentElement === a.nodeDiv, '原文仍在 DOM')
 })
 
-test('r38 R1[wire]: 联系窗清扫接入收执折叠 + 旧拍一律折 assistant 的 worklog 毒标退场 + CSS 锚（原生样式折叠栏/隐藏原生栏）', () => {
-  assert.ok(CLIENT_SRC.includes('applyContactReceiptFold(mainEl);'), 'applyContactPolish 接入收执折叠')
-  assert.ok(CLIENT_SRC.includes('[data-a2a-receipt-proc="1"]{display:none!important}'), '纯收执回合隐藏宿主原生「已完成」栏（只留一个折叠栏）')
-  assert.ok(CLIENT_SRC.includes('[data-a2a-receipt-fold="1"][data-a2a-receipt-open="0"] > :not(.a2a-receipt-chip){display:none!important}'), '折叠态 CSS 隐藏原正文（留折叠栏）')
-  assert.ok(CLIENT_SRC.includes('.a2a-receipt-chip{display:inline-flex;align-items:center;gap:4px;margin:0 0 6px;padding:0;'), '本机处理折叠栏=原生样式（无边框无底色纯文字+角标、弱化）')
-  assert.ok(CLIENT_SRC.includes('nodeDiv.insertBefore(chip, first)'), '折叠栏插在原文上方（对齐宿主原生栏位）')
+test('r38 R1[wire]: 联系窗本机处理块接入 + 原生样式锚 + 旧拍 worklog 毒标退场 + 处理轨迹 chip 保留', () => {
+  assert.ok(CLIENT_SRC.includes('applyContactReceiptFold(mainEl);'), 'applyContactPolish 接入本机处理块')
+  assert.ok(CLIENT_SRC.includes('[data-a2a-local-native-btn="1"]{display:none!important}'), '本机回合隐藏宿主原生「已完成」按钮（只留一个折叠栏）')
+  assert.ok(CLIENT_SRC.includes('[data-a2a-receipt-fold="1"][data-a2a-receipt-open="0"] > :not(.a2a-local-bar){display:none!important}'), '纯收执折叠态 CSS 隐藏原正文（留折叠栏）')
+  assert.ok(CLIENT_SRC.includes('.a2a-local-bar{display:inline-flex;align-items:center;gap:4px;margin:0 0 6px;padding:0;'), '本机处理折叠栏=原生样式（纯文字+角标、无边框无底色、弱化）')
+  assert.ok(CLIENT_SRC.includes("let s = '本机处理';"), '折叠栏归属词=本机处理')
+  assert.ok(CLIENT_SRC.includes('nativeBtn.click(); // 原生展开/收起处理轨迹（零改写）'), '展开=程序触发宿主原生 turn-process（原生处理轨迹 DOM）')
   // 旧拍 applyPinboard 把全部 assistant 行标 worklog 折进「处理轨迹」——0.2.21 已删该标记段
   const pinStart = CLIENT_SRC.indexOf('function applyPinboard(')
   const pinEnd = CLIENT_SRC.indexOf('function applyContactLetterRows(', pinStart)
@@ -202,7 +233,6 @@ test('r38 R1[wire]: 联系窗清扫接入收执折叠 + 旧拍一律折 assistan
   assert.ok(CLIENT_SRC.includes('scroll-margin-top:12px'), 'fold chip 滚动定位留白')
 })
 
-// ── 3. 右栏摘要字段语义统一 ─────────────────────────────────────────────────
 test('r38 R3[summary]: 右栏联系窗摘要=线程主题 + 最近信件（来信/去信 · 预览 30 字；旧服务端回落 lastDirectBody；缺字段整行不渲染）', () => {
   const ui = loadClient(null)
   const s1 = ui.dockSummaryLines({ subject: '回复：联测-Q14-053518', lastLetterBody: '在，联测-Q14-053518 已收到，确认收到。这是一段超过三十个字的回复正文用来验证截断行为是否正确', lastLetterDir: 'in', lastDirectBody: '请简单回一句确认收到' }, {})
