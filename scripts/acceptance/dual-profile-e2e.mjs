@@ -193,8 +193,8 @@ async function main() {
     const sentBefore = new Set(lsNewest(dirs.sent))
     let sentErr = null
     try {
-      // threadSend 位置参数形：(deviceId, threadKey, body, displayName)；主题并入正文
-      await rpcArgs('threadSend', ['dev-001359c8e6b1477a9eb6efc5', '', `${subj}: 请简短回一句确认收到。`, null], session.sessionId)
+      // threadSend 位置参数形：(deviceId, threadKey, body, displayName, profileId)；主题并入正文
+      await rpcArgs('threadSend', ['dev-001359c8e6b1477a9eb6efc5', '', `${subj}: 请简短回一句确认收到。`, null, id], session.sessionId)
     } catch (e) { sentErr = e }
     if (sentErr) {
       rec('S5', `发信 ${id}`, 'manual', 'threadSend 不可用: ' + String(sentErr.message ?? sentErr).slice(0, 140) + '（人工：在该身份联系窗发正文含 ' + subj + ' 的信）')
@@ -206,16 +206,23 @@ async function main() {
     let delivered = false
     let envProfileId = null
     let envFile = null
+    let expectedThread = null
     for (let t = 0; t < 10 && !delivered; t++) {
       await sleep(1500)
       for (const dir of allDirs) { for (const f of lsNewest(dir)) { if (sentBefore.has(f)) continue; try { const j = JSON.parse(readFileSync(f, 'utf8')); if (String(j.body ?? '').includes(subj)) { if (j.delivered === true || dir === dirs.sent || dir === primaryDirs.sent) delivered = true; envProfileId = j.profileId ?? null; envFile = f } } catch { /* partial */ } } }
     }
     const pidOk = envProfileId === id
+    if (envFile) { const sent = JSON.parse(readFileSync(envFile, 'utf8')); expectedThread = sent.threadId || sent.id }
     // 回执轮询（对端通常回一封确认信；0.2.x 不按 profileId 路由，回信落到主信箱/该身份信箱均算对端可收发）
     let reply = false
     for (let t = 0; t < REPLY_WAIT / 3000 && !reply; t++) {
       await sleep(3000)
-      for (const f of lsNewest(dirs.processed, 6)) { try { const j = JSON.parse(readFileSync(f, 'utf8')); if (String(j.subject ?? '').includes('E2E-' + id) || String(j.body ?? '').includes(subj)) reply = true } catch { /* partial */ } }
+      // Stage A uses a shared physical inbox; logical identity is the local thread owner.
+      const ledger = JSON.parse(readFileSync(join(process.env.USERPROFILE, '.dsh', 'a2a-threads.json'), 'utf8')).threads ?? {}
+      const owner = ledger[expectedThread]?.profileId ?? 'edge-primary'
+      for (const dir of new Set([dirs.processed, primaryDirs.processed])) {
+        for (const f of lsNewest(dir, 30)) { try { const j = JSON.parse(readFileSync(f, 'utf8')); if (owner === id && j.threadId === expectedThread && j.fromDeviceId === 'dev-001359c8e6b1477a9eb6efc5' && (String(j.subject ?? '').includes(subj) || String(j.body ?? '').includes(subj))) reply = true } catch { /* partial */ } }
+      }
     }
     rec('S5', `收发 ${id}`, delivered && pidOk && reply ? 'pass' : delivered && !pidOk ? 'misrouted' : delivered ? 'warn' : 'fail',
       delivered
@@ -239,7 +246,8 @@ async function main() {
   if (!SKIP_RESTART) {
     rec('S7', '重启（deploy.sh restart）', 'run', '宿主重启中…')
     try {
-      execFileSync('bash', ['-lc', `export DSH_DESKTOP_EXE="${EXE}"; bash "${DEPLOY}" restart`], { stdio: 'ignore', timeout: 180000 })
+      const bash = process.platform === 'win32' ? 'C:/Program Files/Git/bin/bash.exe' : 'bash'
+      execFileSync(bash, [DEPLOY, 'restart'], { env: { ...process.env, DSH_DESKTOP_EXE: EXE }, stdio: 'ignore', timeout: 180000 })
     } catch (e) { rec('S7', 'deploy.sh restart', 'fail', String(e?.message ?? e).slice(0, 160)); save(); return finish(3) }
     let up = false
     for (let t = 0; t < 40; t++) { await sleep(3000); const h = await jget(CDP + '/json/version', 3000); if (h.code === 200) { up = true; break } }
@@ -259,10 +267,13 @@ async function main() {
   return finish(0)
 }
 function finish(code) {
-  const bad = steps.filter((s) => s.status === 'fail').length
+  const bad = steps.filter((s) => s.status === 'fail' || s.status === 'misrouted').length
+  const missingReceipts = steps.filter((s) => s.id === 'S5' && s.status === 'warn').length
   const manual = steps.filter((s) => s.status === 'manual').length
-  console.log(`\n== 结果：exit=${code} pass=${steps.filter((s) => s.status === 'pass').length} fail=${bad} manual=${manual} ==`)
+  const exitCode = bad || missingReceipts ? 1 : code ? 2 : 0
+  console.log(`\n== 结果：exit=${exitCode} pass=${steps.filter((s) => s.status === 'pass').length} fail=${bad} manual=${manual} ==`)
   console.log('证据：' + RESULT)
-  process.exit(code ? (bad ? 1 : 2) : 0)
+  process.exit(exitCode)
 }
 main().catch((e) => { rec('FATAL', '未捕获异常', 'fail', String(e?.message ?? e).slice(0, 300)); save(); process.exit(1) })
+

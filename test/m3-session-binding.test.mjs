@@ -214,7 +214,8 @@ test('M3-BIND-R5: 集成围栏按会话绑定 Profile 策略执行；严格模�
     // session.binding RPC 返回合法绑定；无绑定返回 bound=false
     const sb = await svc['session.binding']({ sessionId: 'sess-edge' })
     assert.equal(sb.ok, true); assert.equal(sb.bound, true); assert.equal(sb.binding.profileId, 'edge-primary')
-    assert.equal(sb.binding.runtimeInstanceId, 'local')
+    assert.equal(sb.binding.runtimeInstanceId, plugin._agentModules.activation.localRuntimeId)
+    assert.match(sb.binding.runtimeInstanceId, /^local-/)
     const sbNone = await svc['session.binding']({ sessionId: 'sess-none' })
     assert.equal(sbNone.bound, false); assert.equal(sbNone.binding, null)
 
@@ -283,3 +284,4 @@ test('M3-BIND-R6: 两 Profile 各自策略在真实插件门禁生效；非 edge
     assert.equal(env.profileId, DEFAULT_PROFILE_ID)
   } finally { await plugin.stop().catch(() => { }) }
 })
+

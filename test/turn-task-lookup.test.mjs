@@ -6,12 +6,23 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
 import { join } from 'node:path'
+import { writeFileSync } from 'node:fs'
 import { installHomeIsolation } from './_home-isolation.mjs'
 
 register('./hooks-stub.mjs', import.meta.url)
 installHomeIsolation()
 
 const { A2AEdgeCollabPlugin } = await import('../lib/index.js')
+
+test('INBOUND-LOCAL-OWNER: sender profile never selects local identity; replies require the bound peer', () => {
+  const plugin = makePlugin(process.env.USERPROFILE)
+  writeFileSync(plugin._paths.threadsFile, JSON.stringify({ schemaVer: 2, threads: { 't-work': { profileId: 'work', peerDeviceId: 'peer-a' } } }))
+  assert.equal(plugin._inboundLocalProfile({ id: 'new', profileId: 'foreign-work', fromDeviceId: 'peer-a' }).profileId, 'edge-primary')
+  assert.equal(plugin._inboundLocalProfile({ threadId: 't-work', profileId: 'their-primary', fromDeviceId: 'peer-a' }).profileId, 'work')
+  assert.equal(plugin._inboundLocalProfile({ threadId: 't-work', fromDeviceId: 'peer-b' }).allow, false)
+  assert.equal(plugin._inboundLocalProfile({ threadId: 't-work', targetProfileId: 'edge-primary', fromDeviceId: 'peer-a' }).allow, false)
+  plugin.stop?.()
+})
 
 test('CLAIMED-TURN: actual claimed wake messages bind an agent; mixed threads and new user turns clear it', async () => {
   const plugin = makePlugin(process.env.USERPROFILE)

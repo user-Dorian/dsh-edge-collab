@@ -1155,7 +1155,7 @@ test('P2-12: user-initiated 结果回报 → force-None 抑制自动回执；nud
   const created = []; const prompts = []
   lifecycleStub(plugin, created, prompts)
   try {
-    recordThread('t-ui', null, 'self', DEV_A, '用户任务')
+    recordThread('t-ui', null, 'self', DEV_A, '用户任务', { peerDeviceId: DEV_B })
     const inbox = d(join('a2a-data', 'inbox'))
     mkdirSync(inbox, { recursive: true })
     writeFileSync(join(inbox, 'B-res.json'), JSON.stringify({
@@ -1841,7 +1841,7 @@ test('审计#3: 显式 noReply:false 来信 / threadSend / 新出站清除旧 _f
     writeFileSync(d('a2a-contacts.json'), JSON.stringify({ schemaVer: 1, contacts: {
       [DEV_B]: { deviceId: DEV_B, displayName: '对外智能体-B', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() },
     } }), 'utf8')
-    recordThread('t-fn', null, 'self', DEV_A, '结果任务')
+    recordThread('t-fn', null, 'self', DEV_A, '结果任务', { peerDeviceId: DEV_B })
     // 旧 force-None（例如 10min 内先收了结果回报）
     plugin._forceNone.set('t-fn', Date.now() + 10 * 60_000)
     const inbox = d(join('a2a-data', 'inbox'))
@@ -1919,3 +1919,4 @@ test('D7: quietCloseMs 可配——cfg 覆盖生效、下限 1000ms 防误配、
     assert.equal(threadsLedger().threads['t-q'].state, 'done')
   } finally { await plugin.stop() }
 })
+

@@ -461,7 +461,7 @@ test('E5: approvalList 出 badge/pending/closed；approvalDecide 校验 decision
 test('E6/F1 (R14 逐信封跳过): 冷启动混流——held 信不阻塞非 held 信 nudge；held 保持未读，拒绝后归档', async () => {
   const { plugin, home, cfg } = await makePlugin()
   // y1=self 发起线程（flow 类）；x1=例外旗信（R2.11 后唯一必卡的信件类）
-  recordThread('t-y1', 'session-x', 'self')
+  recordThread('t-y1', 'session-x', 'self', null, null, { peerDeviceId: DEV_B })
   const envX = envOf({ id: 'x1', threadId: 't-x1', subject: '协作请求X', body: '请帮我完成X', high_risk_op: true })
   const envY = envOf({ id: 'y1', threadId: 't-y1', noReply: true, subject: '完成通知Y', body: '任务已完成' })
   seedInbox({ 'B-x1.json': envX, 'B-y1.json': envY })
@@ -545,7 +545,7 @@ test('R2.10: user-initiated 线程回复免卡直达（E1 既有矩阵）+ 置�
   // threadSend 首记同形态：用户自置顶会话发起任务 → origin=user-initiated。
   // initiatorDeviceId 不传（=真实 threadSend 传本机 selfDeviceId 的单机语义；
   // 传外部设备值会触发 E8 防伪规则 → 出卡，属另一条路径，不在本用例范围）。
-  recordThread('t-1', null, 'self', null, '帮我跑个基准')
+  recordThread('t-1', null, 'self', null, '帮我跑个基准', { peerDeviceId: DEV_B })
   seedInbox({ 'B-r1.json': envOf() }) // 对端结果回信落 inbox
   const prompts = []
   stubSessions(plugin, prompts)
@@ -851,3 +851,4 @@ test('#13: sanitizeAttachments——白名单 {name,size,sha,path} + 数量/长�
   const many = Array.from({ length: 30 }, (_, i) => ({ name: 'f' + i }))
   assert.equal(sanitizeAttachments(many).length, 20, '数量上限 20')
 })
+
