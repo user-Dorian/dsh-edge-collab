@@ -13,6 +13,26 @@ installHomeIsolation()
 
 const { A2AEdgeCollabPlugin } = await import('../lib/index.js')
 
+test('CLAIMED-TURN: actual claimed wake messages bind an agent; mixed threads and new user turns clear it', async () => {
+  const plugin = makePlugin(process.env.USERPROFILE)
+  plugin.sessionRoleOfServer = () => 'unknown'
+  const agent = { session: { id: 's-agg' } }
+  plugin._turnTaskByRequest.set('r-a', { sessionId: 's-agg', threadId: 't-a', requestId: 'r-a', wakeMsgId: 'w-a' })
+  plugin._turnTaskByRequest.set('r-b', { sessionId: 's-agg', threadId: 't-b', requestId: 'r-b', wakeMsgId: 'w-b' })
+  const gate = (messages, turn = 1, step = 1) => plugin.contactWindowTurnGate({ agent, messages, turn, step }, () => 'next')
+  await gate([{ id: 'w-a', source: { kind: 'agent-message', rpcId: 'r-a' } }])
+  assert.equal(plugin._claimedCollabTurns.get(agent)?.requestId, 'r-a')
+  await gate([], 1, 2)
+  assert.equal(plugin._claimedCollabTurns.get(agent)?.requestId, 'r-a')
+  await gate([{ id: 'w-a' }, { id: 'w-b' }], 2)
+  assert.equal(plugin._claimedCollabTurns.get(agent), undefined)
+  await gate([{ id: 'w-b' }], 3)
+  assert.equal(plugin._claimedCollabTurns.get(agent)?.requestId, 'r-b')
+  await gate([{ id: 'human' }], 4)
+  assert.equal(plugin._claimedCollabTurns.get(agent), undefined)
+  plugin.stop?.()
+})
+
 function makePlugin(home) {
   const base = { on: () => () => {}, inject: () => {} }
   return new A2AEdgeCollabPlugin(base, { edgeServices: false, selfName: 'A', workspaceRoot: join(home, 'ws'), approvalGate: 'off', logLevel: 'debug' })
