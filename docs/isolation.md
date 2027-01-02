@@ -6,39 +6,53 @@
 
 ## 0. 结论一句话
 
-外部协作智能体的全部执行面收敛为「对外工作区内的文件读写」：写/编辑有宿主机制围栏
-（fs-sandbox 按会话 cwd fence）+ 插件层围栏（§1.6，越界与升格一律 deny 无批准通道）；
-读在宿主侧无围栏（三版本明文 read pass-through），由插件层 pre-execute 读围栏补位
-（白名单=对外工作区+随信附件目录）；工作区外读写没有任何「批准放行」路径
-（宿主 sandbox_permissions 升格链在 edge 会话被 §1.6 硬关闭；data_share/围栏卡无可批准态）。
-shell、宿主搜索、技能加载、子智能体派生、网络抓取五个执行面整行不在预设。
+外部协作智能体的执行面 = 「对外工作区内的文件读写/搜索 + 复用宿主已装插件技能与白名单工具」：
+0.2.25 用户拍板后，现代宿主 preset 复用本体已装包行（tool-fs-search 的 glob/grep、
+skill-filesystem + tool-skill 的技能目录/加载、tool-document 的 document_render），
+单份安装不复制；所有工具调用经插件层 `tools/pre-execute` 守卫**默认拒绝 + 白名单**放行，
+路径类参数按「对外工作区 + 随信附件目录」围栏；未列名工具（宿主机 shell/终端/后台、
+联网、子智能体、跨机代理、插件管理/市场、cordis 自省、交互提问）一律拒绝且零审批弹窗。
+`tools/pre-execute` 的会话归属含 header.agentPreset / 父会话链继承，子会话同样受围栏约束。
+工作区外读写没有任何「批准放行」路径（sandbox_permissions 升格链硬关闭）。
 
 ## 1. 强制层（机制保证，不依赖模型服从）
 
 ### 1.1 工具面收敛（preset 剔除）
 
-- `edge-collab-agent` 预设 plugins 最终成员：persona / agent-instructions / time-context /
-  edge-collab-bridge（`@local/dsh-edge-collab/preset-bridge`，preset 作用域桥：动态联系人/协议
-  上下文 + `a2a_send` / `a2a_contacts_list` 工具）/ tool-fs / command-goal / tool-goal /
-  planning 组 / compaction 组 / tool-todo / present。
+- `edge-collab-agent` 预设 plugins 最终成员（0.2.25 modern）：persona / agent-instructions /
+  time-context / edge-collab-bridge（`@local/dsh-edge-collab/preset-bridge`，preset 作用域桥：
+  动态联系人/协议上下文 + `a2a_send` / `a2a_contacts_list` 工具）/ tool-fs /
+  tool-fs-search（glob/grep，path 围栏）/ skill-filesystem + tool-skill（复用宿主已装技能，
+  单份安装）/ tool-document（document_render 围栏；convert/recalculate 守卫拒绝）/
+  command-goal / tool-goal / planning 组 / compaction 组 / tool-todo / present。
+  legacy 旧宿主保持原最小面（不追加新行）。
+- 0.2.25 守卫策略（`isolationGateDecision`）：①升格参数 deny；②弹窗倾向工具（宿主机 shell/
+  终端/跨主机传输/联网）deny；③结果回报回合禁本机写；④白名单 allowlist（read/read_image/
+  write/edit/apply_patch、glob/grep、skill、document_render、a2a_*、workspace_info、
+  goal/todo/plan/present）之外的任何工具默认 deny；⑤路径围栏：读写按对外工作区（读含
+  a2a-files），glob/grep 的 path（相对按工作区解析）、document_render 的 input、
+  apply_patch input 内 Add/Update/Delete/Move 路径逐一 containment，越界/fail-closed deny。
+  拒绝全部走 deny（人话理由、结构化日志 isolation_guard_deny、零 approval/request）。
   **声明源（2026-12-30 方案 A）**：静态 `preset-edge-collab` patch 行已从 `cordis.patch.yml` /
   `deploy/*.yml` 移除，改由插件运行时自适应注册——新宿主经 `agentPresets.register`
   登记 `lib/preset-definition.mjs` 的 modern definition；旧 Desktop 2.0.4（dsh 0.1.2）写文件式
   `$DSH_HOME/.agent-presets/edge-collab-agent/{preset.yml,agent.cordis.yml}`（模板
   `presets/legacy-0.1/`）。旧宿主降级差异：无 `dsh-tool-present`（剔除 present 行，模型少一个
   present 工具）；`dsh-persona` 用 `text` 等价提示词；`dsh-tool-fs` 0.1.2 无
-  read/readImage/write/edit 开关（恒全量 read/write/edit，故不写 config）——剔除面（shell/
-  搜索/技能/委派/web）两侧一致，隔离边界不因版本放宽。
+  read/readImage/write/edit 开关（恒全量 read/write/edit，故不写 config）——legacy 老宿主
+  维持 0.2.24 最小面（不含 0.2.25 新增的搜索/技能/文档行）；modern 宿主的 0.2.25 复用行
+  仍受同一 pre-execute 默认拒绝+路径围栏约束（见下 §1.1 守卫策略）。
 - 整行剔除（原成员 → 理由）：
 
-| 剔除成员 | 理由 |
+| 剔除成员（modern；legacy 仍全部剔除） | 理由 |
 | --- | --- |
-| tool-bash | POSIX 平台即完整 shell（原行仅 `disabled: win32`）＝全盘读写+进程面 |
-| tool-fs-search | 搜索根模型自选＝宿主元数据爬取面 |
-| skill-filesystem + tool-skill | 加载用户本机 skills 内容进上下文＝隐私面+注入面 |
-| delegation 组（tool-subagent-control / list-agents / tool-subagent spawn / fork） | 子智能体派生面；预设继承关系未收紧前不开放 |
+| tool-bash / tool-pwsh / tool-terminal | 完整 shell／终端＝全盘读写+进程面+审批弹窗来源 |
+| delegation 组（tool-subagent-control / list-agents / tool-subagent spawn / fork / agent-team） | 子智能体派生面（子会话继承 preset 已纳入围栏，但工具本身仍禁止暴露） |
 | tool-web | 任意 URL fetch＝数据外传通道 |
 | tool-ask-user | 协作线程无人值守，禁止向用户提问（P0-4） |
+| plugin-manager / plugin-market / tool-cordis | 改宿主配置/装插件/运行时自省 |
+| aios-sandbox host_shell / host_file_transfer / sandbox_shell | 宿主机命令/跨主机传输 |
+| tool-fs-search / skill-filesystem + tool-skill / tool-document（仅 modern 0.2.25 复用） | 复用本体已装包（不复制）；glob/grep path、document_render input 经路径围栏，document_convert/recalculate 仍拒绝 |
 
 - 剔除后模型剩余工具 = tool-fs 四件（read/read_image/write/edit）+ 协作专用两件
   （`a2a_send` / `a2a_contacts_list`，均经 preset 作用域桥只触达插件本地协作信封/联系人簿，

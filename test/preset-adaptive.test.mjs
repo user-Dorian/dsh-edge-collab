@@ -110,8 +110,9 @@ test('ADAPT-1: 新宿主 agentPresets.register——modern 定义形状正确（
     const ids = def.plugins.map((r) => r.id)
     assert.deepEqual(ids, [
       'persona', 'agent-instructions', 'time-context', 'edge-collab-bridge', 'tool-fs',
+      'tool-fs-search', 'skill-filesystem', 'tool-skill', 'tool-document',
       'command-goal', 'tool-goal', 'planning', 'compaction', 'tool-todo', 'present',
-    ], 'modern plugins 顺序/成员与旧静态 patch 行一致')
+    ], 'modern plugins 顺序/成员=旧静态行+0.2.25 复用宿主已装技能/搜索/文档工具行（不复制安装）')
     const persona = def.plugins.find((r) => r.id === 'persona')
     assert.ok(persona.config.prefix && !persona.config.text, 'modern persona 用 prefix')
     assert.match(persona.config.prefix, /必须调用工具 a2a_send/)
@@ -428,5 +429,5 @@ test('ADAPT-11: modern/legacy 定义纯数据一致性——modern 保留 presen
   assert.ok(m.plugins.some((r) => r.id === 'present'))
   assert.ok(!l.plugins.some((r) => r.id === 'present'))
   assert.equal(m.plugins.find((r) => r.id === 'persona').config.prefix, l.plugins.find((r) => r.id === 'persona').config.text)
-  assert.ok(m.plugins.length === l.plugins.length + 1, 'modern 仅多 present 一行')
+  assert.ok(m.plugins.length === l.plugins.length + 5, 'modern 比 legacy 多 present + 4 行宿主复用（tool-fs-search/skill-filesystem/tool-skill/tool-document）')
 })

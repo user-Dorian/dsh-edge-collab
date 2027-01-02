@@ -174,7 +174,9 @@ test('TYPERT 对账：所有 endpoint result 对 host 真实返回可 parse；�
     assert.equal(qc.quietCloseMs, 600_000, '分钟→秒换算')
     validateResult('setQuietCloseMinutes', await svc.setQuietCloseMinutes(0.5))
 
-    assert.deepEqual([...inv.keys()].sort(), [...seen].sort(), 'manifest 每个 endpoint 均已做过 result schema.parse')
+    // 0.3.0-next 阶段 A：M0 契约 RPC（方法名含点）由 test/m0-contracts / test/m-integration-rpc
+    // 覆盖（含 TYPERT result schema parse）；此处只要求既有非点号 endpoint 全量对账。
+    assert.deepEqual([...inv.keys()].filter((m) => !String(m).includes('.')).sort(), [...seen].sort(), 'manifest 每个既有 endpoint 均已做过 result schema.parse')
   } finally {
     try { await plugin.stop() } catch { /* best-effort */ }
     process.env.USERPROFILE = ORIG

@@ -756,14 +756,17 @@ test('T2: 新会话中区布局——ThreadComposer 在中区渲染（Rev.2.14�
   assert.equal(bubbleCount, 2, '线程已落账消息在中区渲染气泡（对话唯一承载=中区）')
 })
 
-test('T3: threadSend 调用路径——Enter 发送=threadSend(deviceId,threadKey,body,displayName)；空体/失败显因', async () => {
+test('T3: threadSend 调用路径——Enter 发送=threadSend(deviceId,threadKey,body,displayName,profileId)；空体/失败显因', async () => {
   const { sendThreadMessage } = loadClient().__ui
   const calls = []
   let onSent = 0
-  const r = await sendThreadMessage(async (...args) => { calls.push(args); return { ok: true, id: 'u-1' } }, { deviceId: 'PEER456', threadKey: 't-new', displayName: '小北', body: '  把结果回传  ', onSent: () => { onSent += 1 } })
+  const r = await sendThreadMessage(async (...args) => { calls.push(args); return { ok: true, id: 'u-1' } }, { deviceId: 'PEER456', threadKey: 't-new', displayName: '小北', body: '  把结果回传  ', profileId: 'work', onSent: () => { onSent += 1 } })
   assert.equal(r.ok, true)
-  assert.deepEqual(calls[0], ['threadSend', 'PEER456', 't-new', '把结果回传', '小北'], '参数逐位对齐（body trim / displayName 透传）')
+  assert.deepEqual(calls[0], ['threadSend', 'PEER456', 't-new', '把结果回传', '小北', 'work'], '参数逐位对齐（body trim / displayName / profileId 透传）')
   assert.equal(onSent, 1, 'onSent 回调触发（清草稿+刷新）')
+  const callsNoPid = []
+  await sendThreadMessage(async (...args) => { callsNoPid.push(args); return { ok: true, id: 'u-2' } }, { deviceId: 'PEER456', threadKey: 't-new', displayName: '小北', body: 'x' })
+  assert.deepEqual(callsNoPid[0], ['threadSend', 'PEER456', 't-new', 'x', '小北', null], '无 profileId → 显式 null（服务端按线程归属/默认，0.2.25 兼容）')
   const calls2 = []
   const empty = await sendThreadMessage(async (...a) => { calls2.push(a) }, { deviceId: 'PEER456', threadKey: 't-new', displayName: '小北', body: '   ' })
   assert.equal(empty.ok, false, '空消息返回失败')

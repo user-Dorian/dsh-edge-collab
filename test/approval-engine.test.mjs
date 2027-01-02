@@ -217,10 +217,14 @@ test('E9: 对外 preset 定义齐备——静态 patch 行已移除；modern/leg
   assert.equal(modern.id, EDGE_PRESET_ID)
   assert.equal(modern.order, 5)
   const misc = ['tool-pwsh', 'tool-jobs', 'workflow-ptc', 'tool-workflow']
-  const pruned = ['tool-bash', 'tool-fs-search', 'skill-filesystem', 'tool-skill', 'delegation', 'tool-subagent', 'tool-web', 'tool-ask-user']
+  // 0.2.25 用户拍板：现代宿主复用宿主已装插件/技能（技能目录/加载、glob/grep、文档渲染）——
+  // 这些行只引用宿主已装包（不复制安装），调用仍由 tools/pre-execute 围栏放行/拒绝。
+  const prunedModern = ['tool-bash', 'delegation', 'tool-subagent', 'tool-web', 'tool-ask-user', 'tool-plugin-manager', 'tool-plugin-market', 'tool-cordis']
+  const prunedLegacy = ['tool-bash', 'tool-fs-search', 'skill-filesystem', 'tool-skill', 'tool-document', 'delegation', 'tool-subagent', 'tool-web', 'tool-ask-user']
   const modernIds = modern.plugins.map((r) => r.id)
   for (const gated of misc) assert.ok(!modernIds.includes(gated), `modern preset 不得含门控成员 ${gated}`)
-  for (const row of pruned) assert.ok(!modernIds.includes(row), `modern preset 不得含越界/交互执行面 ${row}`)
+  for (const row of prunedModern) assert.ok(!modernIds.includes(row), `modern preset 不得含越界/交互执行面 ${row}`)
+  for (const row of ['tool-fs-search', 'skill-filesystem', 'tool-skill', 'tool-document']) assert.ok(modernIds.includes(row), `modern preset 复用宿主已装包行 ${row}`)
   assert.ok(modernIds.includes('tool-fs'), 'modern preset 含文件工具（协作任务最小能力）')
   assert.ok(modernIds.includes('edge-collab-bridge'), 'modern preset 含 preset 桥插件')
   assert.ok(modernIds.includes('present'), 'modern preset 保留 present（CLI 行为零变化）')
@@ -231,7 +235,7 @@ test('E9: 对外 preset 定义齐备——静态 patch 行已移除；modern/leg
   assert.equal(legacy.id, EDGE_PRESET_ID)
   const legacyIds = legacy.plugins.map((r) => r.id)
   for (const gated of misc) assert.ok(!legacyIds.includes(gated), `legacy preset 不得含门控成员 ${gated}`)
-  for (const row of pruned) assert.ok(!legacyIds.includes(row), `legacy preset 不得含越界/交互执行面 ${row}`)
+  for (const row of prunedLegacy) assert.ok(!legacyIds.includes(row), `legacy preset 不得含越界/交互执行面 ${row}`)
   assert.ok(legacyIds.includes('edge-collab-bridge'), 'legacy preset 含 preset 桥插件')
   assert.ok(!legacyIds.includes('present'), 'legacy preset 不含 0.1.2 缺失的 present 包')
   const legacyPersona = legacy.plugins.find((r) => r.id === 'persona')
