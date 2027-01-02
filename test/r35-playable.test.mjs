@@ -709,6 +709,7 @@ test('INJECT-SOURCE 来信单条 followup 带 source={kind:agent-message} 且正
   const wake = followed.find((m) => /【来自 /.test(String(m.content?.[0]?.text ?? '')))
   assert.ok(wake, '来信 followup 恰一条（正文全包）')
   assert.equal(wake.source?.kind, 'agent-message', 'source.kind=agent-message（闸身份判据+卡片标题「收到任务消息」）')
+  assert.ok(wake.source?.rpcId, '唤醒消息携带 nudge requestId，供聚合会话精确关联回线程')
   const text = String(wake.content[0].text)
   assert.ok(text.startsWith('【来自 对外智能体-B】'), '正文首行=【来自 <显示名>】')
   assert.ok(text.includes('来源格正文'), '正文逐字')
@@ -796,6 +797,8 @@ test('WAKE-NUDGE-ID: nudge 主路把 followup 消息 id 登记进闸名册；零
   const wake = followed.find((m) => /【来自 /.test(String(m.content?.[0]?.text ?? '')))
   assert.ok(wake, '前置：主路恰一条 followup 全包（makeGatePlugin=活体桩）')
   assert.ok(wake.id, '消息带 id（_createUserMessage 造）')
+  assert.ok(wake.source?.rpcId, '消息 source 携带 nudge requestId，宿主回合可精确关联线程')
+  assert.ok(plugin._turnTaskByRequest.has(String(wake.source.rpcId)), 'source.rpcId 精确对应已登记 nudge 元数据')
   assert.ok(plugin._pluginMsgIds.has(wake.id), 'followup id 在闸名册（修复①主判据的登记端）')
   assert.ok(!(plugin._pluginPromptAt?.get('session-win') > 0), '排他：主路零令牌残留（旧实现在此必有 20s 陈旧令牌=吞用户下一句）')
   plugin.stop?.()
@@ -1008,3 +1011,4 @@ test('DIRECT-PASS 人工直发（contact-direct）不被 force_none/loop_guard_p
   assert.equal(rAutoLoop.reason, 'loop_guard_pause', '自动源抑制理由 loop_guard_pause')
   plugin.stop?.()
 })
+

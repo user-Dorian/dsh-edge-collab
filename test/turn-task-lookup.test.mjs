@@ -79,3 +79,22 @@ test('WAKE-MSG-ID: 多线程 meta 并发时按 wakeMsgId 精确命中本回合�
   assert.equal(infoB?.rpcId, 'r-b', 'wakeMsgId 命中 r-b')
   plugin.stop?.()
 })
+
+test('WAKE-RPC-ID: 宿主回传 agent-message.source.rpcId 时，多线程聚合会话精确命中本次 nudge', async () => {
+  const home = process.env.USERPROFILE
+  const plugin = makePlugin(home)
+  const now = Date.now()
+  plugin._turnTaskByRequest.set('nudge-a', { threadId: 't-a', sessionId: 's-agg', requestId: 'nudge-a', at: now - 3000, kind: 'nudge' })
+  plugin._turnTaskByRequest.set('nudge-b', { threadId: 't-b', sessionId: 's-agg', requestId: 'nudge-b', at: now - 1000, kind: 'nudge' })
+  plugin.sessionController = {
+    inspect: async () => ({ events: [
+      { type: 'turn/start', data: { turn: 9 }, time: now },
+      { type: 'user/message', data: { id: 'wake-a', source: { kind: 'agent-message', rpcId: 'nudge-a' } } },
+    ] }),
+  }
+  const info = await plugin.resolveTurnInfo('s-agg')
+  assert.equal(info?.rpcId, 'nudge-a', '宿主 source.rpcId 命中精确 nudge，不依赖消息 ID 或时间窗')
+  assert.equal(plugin._resolveTurnThreadId('s-agg', { rpcId: info.rpcId, nudgeMeta: plugin._lookupTurnTask('s-agg', info.rpcId) }).threadId, 't-a')
+  plugin.stop?.()
+})
+
